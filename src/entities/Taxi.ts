@@ -293,7 +293,7 @@ export class Taxi {
     this.proceduralBodyGroup.add(roofSign);
 
     // Dedicated warm roof beacon light for both fallback and GLB roof TAXI sign
-    this.roofBeaconLight = new THREE.PointLight(0xffbe44, 1.15, 2.3, 2.0);
+    this.roofBeaconLight = new THREE.PointLight(0xffbe44, 0.72, 2.1, 2.0);
     this.roofBeaconLight.position.set(0, 2.22, 0.2);
     this.bodyPivot.add(this.roofBeaconLight);
 
@@ -506,6 +506,7 @@ export class Taxi {
 
         // 4. Enable shadows and upgrade body paint to glossy wet MeshPhysicalMaterial (clearcoat!)
         const warmLift = new THREE.Color(0x1f1706);
+        const yellowDeepen = new THREE.Color(1.0, 0.85, 0.48);
         model.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
           obj.castShadow = true;
@@ -515,20 +516,25 @@ export class Taxi {
             if (m instanceof THREE.MeshStandardMaterial) {
               const hasEmissive =
                 m.emissive.r + m.emissive.g + m.emissive.b > 0.01 || Boolean(m.emissiveMap);
+              const deepened = m.color.clone();
+              // Deepen/saturate bright yellow body paint without darkening rubber/tires
+              if (deepened.r > 0.45 && deepened.g > 0.35) {
+                deepened.multiply(yellowDeepen);
+              }
               const phys = new THREE.MeshPhysicalMaterial({
-                color: m.color.clone(),
+                color: deepened,
                 map: m.map,
                 normalMap: m.normalMap,
                 roughnessMap: m.roughnessMap,
                 metalnessMap: m.metalnessMap,
                 emissive: hasEmissive ? m.emissive.clone() : warmLift.clone(),
                 emissiveMap: m.emissiveMap,
-                emissiveIntensity: hasEmissive ? m.emissiveIntensity : 0.06,
-                roughness: Math.min(m.roughness, 0.48),
-                metalness: Math.min(m.metalness, 0.45),
-                clearcoat: 0.92,
-                clearcoatRoughness: 0.22,
-                envMapIntensity: 0.88,
+                emissiveIntensity: hasEmissive ? m.emissiveIntensity : 0.03,
+                roughness: Math.min(m.roughness, 0.52),
+                metalness: Math.min(m.metalness, 0.38),
+                clearcoat: 0.62,
+                clearcoatRoughness: 0.28,
+                envMapIntensity: 0.58,
                 transparent: m.transparent,
                 opacity: m.opacity,
               });
@@ -600,7 +606,7 @@ export class Taxi {
   setOccupied(occupied: boolean): void {
     this.occupied = occupied;
     this.roofSignMat.emissiveIntensity = occupied ? 0.22 : 2.1;
-    this.roofBeaconLight.intensity = occupied ? 0.0 : 1.15;
+    this.roofBeaconLight.intensity = occupied ? 0.0 : 0.72;
   }
 
   isOccupied(): boolean {

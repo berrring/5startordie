@@ -94,7 +94,7 @@ function createRoadTileTextures(): {
   bctx.fillRect(0, 0, size, size);
 
   // High opacity on dry/damp asphalt, selective organic puddles revealing live Reflector
-  actx.fillStyle = '#f2f2f2'; // ~0.95 opaque dark gritty asphalt
+  actx.fillStyle = '#f6f6f6'; // dark gritty wet asphalt
   actx.fillRect(0, 0, size, size);
 
   const rng = createRng(1949);
@@ -207,8 +207,8 @@ function createRoadTileTextures(): {
     stamp(bctx, 'rgba(128,128,128,0.95)', 'rgba(128,128,128,0.65)', 'rgba(128,128,128,0)');
     // Dark wet rim darkening on albedo
     stamp(ctx, 'rgba(10,13,20,0.48)', 'rgba(12,16,25,0.28)', 'rgba(10,13,20,0)');
-    // Alpha dips smoothly to ~0.50 inside puddles for selective dark wet reflections (no harsh seam)
-    stamp(actx, 'rgba(128,128,128,0.92)', 'rgba(176,176,176,0.65)', 'rgba(242,242,242,0)');
+    // Alpha dips selectively inside puddles so road stays dark wet asphalt (not bright blue ice)
+    stamp(actx, 'rgba(154,154,154,0.9)', 'rgba(206,206,206,0.65)', 'rgba(246,246,246,0)');
   }
 
   const wrap = (c: HTMLCanvasElement, srgb: boolean) => {
@@ -848,7 +848,7 @@ export function buildNoirCity(): CityData {
     clipBias: 0.003,
     textureWidth: 512,
     textureHeight: 512,
-    color: 0x48566e,
+    color: 0x263042,
   });
   reflector.rotation.x = -Math.PI / 2;
   reflector.position.y = 0.0;

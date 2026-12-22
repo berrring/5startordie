@@ -166,6 +166,39 @@ export class ParticleSystem {
     }
   }
 
+  emitPlasmaBurst(
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    g: number,
+    b: number,
+    count = 16
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const slot = this.slots[this.cursor];
+      this.cursor = (this.cursor + 1) % this.maxParticles;
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 2.5 + Math.random() * 9.5;
+      slot.active = true;
+      slot.life = 0;
+      slot.maxLife = 0.35 + Math.random() * 0.45;
+      slot.x = x + (Math.random() - 0.5) * 0.35;
+      slot.y = y + (Math.random() - 0.5) * 0.35;
+      slot.z = z + (Math.random() - 0.5) * 0.35;
+      slot.vx = Math.cos(angle) * spd;
+      slot.vy = 1.5 + Math.random() * 8.5;
+      slot.vz = Math.sin(angle) * spd;
+      slot.drag = 1.4;
+      slot.gravity = 5.5;
+
+      slot.baseR = r;
+      slot.baseG = g;
+      slot.baseB = b;
+    }
+  }
+
   update(dt: number): void {
     const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
     const colAttr = this.points.geometry.getAttribute('color') as THREE.BufferAttribute;

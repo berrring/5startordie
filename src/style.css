@@ -956,3 +956,42 @@ body,
   color: #ff3b4f;
   text-shadow: 0 0 28px rgba(255, 46, 68, 0.65);
 }
+
+/* ================= ACT 3 BOSS HP BAR ================= */
+.boss-bar {
+  width: min(440px, 60vw);
+  padding: 0.52rem 0.85rem;
+  background: rgba(16, 6, 18, 0.88);
+  border: 1px solid rgba(255, 68, 128, 0.68);
+  box-shadow: 0 0 26px rgba(255, 46, 136, 0.32);
+}
+
+.boss-bar.hidden {
+  display: none;
+}
+
+.boss-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #ffd670;
+  margin-bottom: 0.3rem;
+}
+
+.boss-track {
+  width: 100%;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.boss-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff2e44, #ff9922, #ff3da6);
+  box-shadow: 0 0 12px rgba(255, 68, 128, 0.75);
+  transition: width 0.1s linear;
+}

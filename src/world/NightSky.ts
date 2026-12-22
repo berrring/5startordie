@@ -10,6 +10,8 @@ export class NightSky {
       uniforms: {
         uTime: { value: 0 },
         uMoonDir: { value: new THREE.Vector3(0.45, 0.56, -0.35).normalize() },
+        uAlienMix: { value: 0 },
+        uLightning: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -21,6 +23,8 @@ export class NightSky {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uMoonDir;
+        uniform float uAlienMix;
+        uniform float uLightning;
         varying vec3 vDir;
 
         float hash(vec2 p) {
@@ -60,38 +64,55 @@ export class NightSky {
           vec3 horizonCool = vec3(0.165, 0.215, 0.335);
           vec3 horizonWarm = vec3(0.26, 0.19, 0.22);
 
-          vec3 col = mix(midSky, zenith, pow(h, 0.58));
+          // Act 3 alien invasion sky: toxic emerald + crimson-violet storm
+          vec3 alienZenith = vec3(0.025, 0.11, 0.08);
+          vec3 alienMid = vec3(0.05, 0.23, 0.145);
+          vec3 alienHorizEmerald = vec3(0.075, 0.31, 0.19);
+          vec3 alienHorizViolet = vec3(0.32, 0.085, 0.23);
+
+          zenith = mix(zenith, alienZenith, uAlienMix);
+          midSky = mix(midSky, alienMid, uAlienMix);
+          horizonCool = mix(horizonCool, alienHorizEmerald, uAlienMix);
+          horizonWarm = mix(horizonWarm, alienHorizViolet, uAlienMix);
+
+          vec3 col = mix(midSky, zenith, pow(max(h, 0.001), 0.58));
           float horizBand = exp(-h * 5.2);
-          float cityWarmSide = 0.5 + 0.5 * sin(atan(d.z, d.x) * 2.0 + 0.6);
-          vec3 horizCol = mix(horizonCool, horizonWarm, cityWarmSide * 0.48);
+          float cityWarmSide = 0.5 + 0.5 * sin(atan(d.z, d.x) * 2.0 + 0.6 + uTime * 0.18 * uAlienMix);
+          vec3 horizCol = mix(horizonCool, horizonWarm, cityWarmSide * mix(0.48, 0.72, uAlienMix));
           col = mix(col, horizCol, horizBand);
 
-          // Drifting overcast noir clouds under-lit by city light pollution
+          // Drifting overcast noir clouds under-lit by city / alien storm glow
           if (d.y > 0.01) {
             vec2 cloudUv = d.xz / (d.y + 0.28) * 1.45;
-            cloudUv += vec2(uTime * 0.012, uTime * 0.006);
+            cloudUv += vec2(uTime * (0.012 + uAlienMix * 0.02), uTime * 0.006);
             float c1 = fbm(cloudUv);
             float c2 = fbm(cloudUv * 2.1 - vec2(uTime * 0.009, 0.0));
             float cloud = smoothstep(0.36, 0.82, c1 * 0.7 + c2 * 0.3);
             float cloudFade = smoothstep(0.01, 0.22, d.y);
 
-            vec3 cloudDark = vec3(0.045, 0.068, 0.13);
-            vec3 cloudLit = mix(vec3(0.19, 0.23, 0.34), vec3(0.31, 0.22, 0.21), horizBand * 0.72);
+            vec3 cloudDark = mix(vec3(0.045, 0.068, 0.13), vec3(0.04, 0.13, 0.08), uAlienMix);
+            vec3 noirLit = mix(vec3(0.19, 0.23, 0.34), vec3(0.31, 0.22, 0.21), horizBand * 0.72);
+            vec3 alienLit = mix(vec3(0.12, 0.42, 0.24), vec3(0.42, 0.12, 0.31), cityWarmSide);
+            vec3 cloudLit = mix(noirLit, alienLit, uAlienMix);
             vec3 cloudCol = mix(cloudDark, cloudLit, smoothstep(0.25, 0.9, c1));
-            col = mix(col, cloudCol, cloud * cloudFade * 0.72);
+            col = mix(col, cloudCol, cloud * cloudFade * 0.74);
+
+            // Storm lightning flash across alien cloud deck
+            col += vec3(0.38, 0.95, 0.62) * uLightning * cloudFade * (0.25 + 0.75 * cloud) * 0.55;
           }
 
           // Subtle diffused cold moon halo behind storm clouds
-          float moonDot = max(dot(d, uMoonDir), 0.0);
-          col += vec3(0.28, 0.39, 0.62) * pow(moonDot, 24.0) * 0.38;
-          col += vec3(0.68, 0.79, 0.98) * pow(moonDot, 320.0) * 0.55;
+          float moonDot = max(dot(d, uMoonDir), 0.001);
+          vec3 moonCol = mix(vec3(0.28, 0.39, 0.62), vec3(0.35, 0.72, 0.46), uAlienMix);
+          col += moonCol * pow(moonDot, 24.0) * 0.38;
+          col += mix(vec3(0.68, 0.79, 0.98), vec3(0.55, 1.0, 0.72), uAlienMix) * pow(moonDot, 320.0) * 0.55;
 
           // Keep below-horizon dark slate for seamless fog blend
           if (d.y < 0.0) {
             col = mix(horizonCool * 0.75, vec3(0.03, 0.045, 0.09), clamp(-d.y * 4.0, 0.0, 1.0));
           }
 
-          gl_FragColor = vec4(col, 1.0);
+          gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(4.0)), 1.0);
         }
       `,
       side: THREE.BackSide,
@@ -101,6 +122,11 @@ export class NightSky {
 
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.frustumCulled = false;
+  }
+
+  setAlienAtmosphere(alienMix: number, lightning: number): void {
+    this.material.uniforms.uAlienMix.value = alienMix;
+    this.material.uniforms.uLightning.value = lightning;
   }
 
   update(timeSec: number, cameraPos: THREE.Vector3): void {

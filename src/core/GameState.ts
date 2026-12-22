@@ -105,6 +105,7 @@ export class GameStateManager {
   public cash = 0;
   public rating = 5.0;
   public ratingTag = '';
+  public ratingOverride = '';
   public faresCompleted = 0;
   public contractsCompleted = 0;
   public weirdness = 0;
@@ -151,6 +152,10 @@ export class GameStateManager {
       this.setState('ACT2_HITMAN');
       return;
     }
+    if (this._activeAct === 'ACT2_HITMAN') {
+      this.setState('ACT3_UFO');
+      return;
+    }
     this.triggerNextActTeaser();
   }
 
@@ -159,17 +164,21 @@ export class GameStateManager {
       this.setState('ACT2_HITMAN');
       return;
     }
+    if (this._activeAct === 'ACT2_HITMAN' && this._state === 'ACT2_HITMAN') {
+      this.setState('ACT3_UFO');
+      return;
+    }
     const nextMap: Record<GameActState, GameActState> = {
       MENU: 'ACT2_HITMAN',
       ACT1_TAXI: 'ACT2_HITMAN',
       ACT2_HITMAN: 'ACT3_UFO',
       ACT3_UFO: 'ACT4_GLITCH',
       ACT4_GLITCH: 'ACT1_TAXI',
-      TRANSITION: 'ACT3_UFO',
+      TRANSITION: 'ACT4_GLITCH',
     };
     const target = nextMap[this._activeAct];
-    if (this._activeAct === 'ACT2_HITMAN') {
-      this.incrementWeirdness(1);
+    if (this._activeAct === 'ACT3_UFO') {
+      this.weirdness = 999;
     }
     this.setState('TRANSITION', target);
   }
@@ -184,8 +193,16 @@ export class GameStateManager {
     if (this._activeAct === 'ACT2_HITMAN') {
       this.contractsCompleted = 0;
       this.ratingTag = '';
+      this.ratingOverride = '';
       this.events.emit('act:restart', { act: 'ACT2_HITMAN' });
       this.setState('ACT2_HITMAN');
+      return;
+    }
+    if (this._activeAct === 'ACT3_UFO') {
+      this.ratingTag = '';
+      this.ratingOverride = '';
+      this.events.emit('act:restart', { act: 'ACT3_UFO' });
+      this.setState('ACT3_UFO');
       return;
     }
     this.events.emit('act:restart', { act: this._activeAct });
@@ -215,6 +232,7 @@ export class GameStateManager {
     this.cash = 0;
     this.rating = 5.0;
     this.ratingTag = '';
+    this.ratingOverride = '';
     this.faresCompleted = 0;
     this.contractsCompleted = 0;
     this.weirdness = 0;

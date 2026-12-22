@@ -21,6 +21,7 @@ import { PassengerSystem } from './entities/PassengerSystem';
 import { HUD } from './ui/HUD';
 import { Act1Taxi } from './acts/Act1Taxi';
 import { Act2Hitman, type Act2Snapshot } from './acts/Act2Hitman';
+import { Act3Ufo, type Act3Snapshot } from './acts/Act3Ufo';
 
 interface DebugHook {
   getState: () => {
@@ -37,6 +38,7 @@ interface DebugHook {
     taxi: { x: number; z: number; heading: number };
     passenger: ReturnType<PassengerSystem['getSnapshot']>;
     act2: Act2Snapshot;
+    act3: Act3Snapshot;
   };
   startShift: () => void;
   nextAct: () => void;
@@ -105,6 +107,7 @@ function bootstrap(): void {
     uniforms: {
       tDiffuse: { value: null },
       uTime: { value: 0 },
+      uGlitch: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -116,6 +119,7 @@ function bootstrap(): void {
     fragmentShader: /* glsl */ `
       uniform sampler2D tDiffuse;
       uniform float uTime;
+      uniform float uGlitch;
       varying vec2 vUv;
 
       float grain(vec2 uv, float t) {
@@ -123,8 +127,18 @@ function bootstrap(): void {
       }
 
       void main() {
-        vec4 base = texture2D(tDiffuse, vUv);
-        vec3 col = clamp(base.rgb, vec3(0.0), vec3(8.0));
+        vec2 uv = vUv;
+        vec3 col;
+        if (uGlitch > 0.01) {
+          float jitter = sin(uv.y * 90.0 + uTime * 42.0) * 0.012 * uGlitch;
+          float shift = 0.016 * uGlitch;
+          float r = texture2D(tDiffuse, clamp(uv + vec2(shift + jitter, 0.0), 0.0, 1.0)).r;
+          float g = texture2D(tDiffuse, clamp(uv + vec2(jitter, 0.0), 0.0, 1.0)).g;
+          float b = texture2D(tDiffuse, clamp(uv - vec2(shift - jitter, 0.0), 0.0, 1.0)).b;
+          col = clamp(vec3(r, g, b), vec3(0.0), vec3(8.0));
+        } else {
+          col = clamp(texture2D(tDiffuse, uv).rgb, vec3(0.0), vec3(8.0));
+        }
 
         // Subtle cool-shadow / warm-highlight filmic split-tone
         float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -142,7 +156,7 @@ function bootstrap(): void {
         col *= clamp(vig, 0.72, 1.0);
         col += grain(vUv, uTime) * 0.022;
 
-        gl_FragColor = vec4(col, base.a);
+        gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
@@ -251,6 +265,34 @@ function bootstrap(): void {
     streetLightPool,
   });
 
+  let alienMixState = 0;
+  let alienLightningState = 0;
+  const noirFogColor = new THREE.Color(0x162238);
+  const alienFogColor = new THREE.Color(0x142c24);
+
+  const act3 = new Act3Ufo({
+    scene,
+    camera,
+    canvas,
+    gameState,
+    input,
+    audio,
+    cameraRig,
+    city,
+    particles,
+    taxi,
+    hud,
+    streetLightPool,
+    onAtmosphereChange: (alienMix, lightning, glitch) => {
+      alienMixState = alienMix;
+      alienLightningState = lightning;
+      nightSky.setAlienAtmosphere(alienMix, lightning);
+      (scene.fog as THREE.FogExp2).color.copy(noirFogColor).lerp(alienFogColor, alienMix);
+      (scene.fog as THREE.FogExp2).density = 0.0072 + alienMix * 0.0022;
+      noirGradePass.uniforms.uGlitch.value = glitch;
+    },
+  });
+
   const makeStubAct = (id: GameActState): ActController => ({
     id,
     enter() {
@@ -270,7 +312,7 @@ function bootstrap(): void {
   const acts = new Map<GameActState, ActController>([
     ['ACT1_TAXI', act1],
     ['ACT2_HITMAN', act2],
-    ['ACT3_UFO', makeStubAct('ACT3_UFO')],
+    ['ACT3_UFO', act3],
     ['ACT4_GLITCH', makeStubAct('ACT4_GLITCH')],
   ]);
 
@@ -345,6 +387,7 @@ function bootstrap(): void {
       },
       passenger: passengers.getSnapshot(taxi.root.position),
       act2: act2.getSnapshot(),
+      act3: act3.getSnapshot(),
     }),
     startShift: () => {
       audio.unlock();
@@ -396,21 +439,23 @@ function bootstrap(): void {
     }
 
     // Keep shadow frustum centered around active player/camera or taxi
-    const focus = gameState.state === 'ACT2_HITMAN' && act2.getSnapshot().phase === 'ON_FOOT'
-      ? camera.position
-      : taxi.root.position;
+    const isOnFoot =
+      (gameState.state === 'ACT2_HITMAN' && act2.getSnapshot().phase === 'ON_FOOT') ||
+      (gameState.state === 'ACT3_UFO' && act3.getSnapshot().mode === 'ON_FOOT');
+    const focus = isOnFoot ? camera.position : taxi.root.position;
     moonLight.position.set(focus.x + 42, 68, focus.z - 28);
     moonLight.target.position.copy(focus);
     moonLight.target.updateMatrixWorld();
 
-    // Update rooftop blinking warning beacons & subtle flickering neon signs
+    // Update rooftop blinking warning beacons & erratic neon flicker (intensifies in Act 3)
     const blinkOn = Math.sin(elapsed * 3.4) > 0.35;
     for (const beacon of city.blinkingLights) {
       beacon.visible = blinkOn;
     }
+    const flickerThreshold = alienMixState > 0.2 ? 0.55 - alienLightningState * 0.2 : 0.84;
     for (const fn of city.flickeringNeons) {
-      const wave = Math.sin(elapsed * 19 + fn.seed) * Math.sin(elapsed * 5.3 + fn.seed * 0.4);
-      fn.material.emissiveIntensity = wave > 0.84 ? fn.baseIntensity * 0.25 : fn.baseIntensity;
+      const wave = Math.sin(elapsed * (alienMixState > 0.2 ? 29 : 19) + fn.seed) * Math.sin(elapsed * 5.3 + fn.seed * 0.4);
+      fn.material.emissiveIntensity = wave > flickerThreshold ? fn.baseIntensity * 0.22 : fn.baseIntensity;
     }
 
     nightSky.update(elapsed, camera.position);

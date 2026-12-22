@@ -16,6 +16,7 @@ export class AudioEngine {
   private muted = false;
   private lastCollisionMs = 0;
   private tensionTimer = 0;
+  private ufoHumTimer = 0;
 
   unlock(): void {
     if (!this.ctx) {
@@ -340,6 +341,168 @@ export class AudioEngine {
       osc.start(now);
       osc.stop(now + 0.3);
     }
+  }
+
+  playAlienHorn(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freqs = [55, 58.27, 82.41]; // eerie War-of-the-Worlds dissonant sub brass
+    for (const f of freqs) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + 2.2);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(160, now);
+      lp.frequency.exponentialRampToValueAtTime(640, now + 0.55);
+      lp.frequency.exponentialRampToValueAtTime(140, now + 2.2);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.11, now + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 2.35);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 2.4);
+    }
+  }
+
+  updateUfoHum(active: boolean, dt: number): void {
+    if (!active || !this.ctx || !this.masterGain || this.ctx.state !== 'running' || this.muted) {
+      this.ufoHumTimer = 0;
+      return;
+    }
+    this.ufoHumTimer -= dt;
+    if (this.ufoHumTimer <= 0) {
+      this.ufoHumTimer = 0.85;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(74, now);
+      osc.frequency.linearRampToValueAtTime(92, now + 0.42);
+      osc.frequency.linearRampToValueAtTime(70, now + 0.84);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.045, now + 0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.86);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.88);
+    }
+  }
+
+  playLaserCharge(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 1.15);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, now);
+    bp.frequency.exponentialRampToValueAtTime(1900, now + 1.15);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.075, now + 0.9);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 1.22);
+  }
+
+  playLaserZap(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(860, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.35);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+
+  playPortalWhoosh(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.9;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(220, now);
+    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.42);
+    bp.frequency.exponentialRampToValueAtTime(260, now + dur);
+    bp.Q.value = 3.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.28);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+  }
+
+  playExplosion(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 1.1);
+    sg.gain.setValueAtTime(0.38, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    sub.connect(sg);
+    sg.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 1.25);
+
+    const dur = 1.0;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.36));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(980, now);
+    lp.frequency.exponentialRampToValueAtTime(120, now + dur);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.3, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.masterGain);
+    noise.start(now);
+  }
+
+  playBossSting(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(73.42, now, 1.5, 0.16, 'sawtooth'); // D2
+    this.playTone(110.0, now + 0.04, 1.4, 0.11, 'triangle'); // A2
+    this.playTone(155.56, now + 0.08, 1.5, 0.1, 'sawtooth'); // Eb3 tritone sting
   }
 
   private playTone(

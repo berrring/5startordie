@@ -1,6 +1,7 @@
 import type { GameActState, GameStateManager } from '../core/GameState';
 import type { PassengerSnapshot } from '../entities/PassengerSystem';
 import type { Act2Snapshot } from '../acts/Act2Hitman';
+import type { Act3Snapshot } from '../acts/Act3Ufo';
 
 export interface HudTelemetry {
   speedKmh: number;
@@ -36,6 +37,12 @@ export class HUD {
   private readonly timerPillEl: HTMLElement;
   private readonly slowdownPillEl: HTMLElement;
   private readonly contextPromptEl: HTMLElement;
+  private readonly bossBarEl: HTMLElement;
+  private readonly bossNameEl: HTMLElement;
+  private readonly bossHpFillEl: HTMLElement;
+  private readonly bossHpTextEl: HTMLElement;
+  private readonly flatlinedHintEl: HTMLElement;
+  private readonly flatlinedBtnEl: HTMLElement;
 
   private readonly actPillEl: HTMLElement;
   private readonly audioPillEl: HTMLElement;
@@ -156,6 +163,15 @@ export class HUD {
           </div>
           <div class="timer-pill hidden" data-el="timer">00:45</div>
           <div class="slowdown-pill" data-el="slowdown">SLOW DOWN TO STOP</div>
+          <div class="boss-bar hidden" data-el="bossBar">
+            <div class="boss-meta">
+              <span data-el="bossName">DON CORLEONE PRIME</span>
+              <span data-el="bossHpText">560 / 560</span>
+            </div>
+            <div class="boss-track">
+              <div class="boss-fill" data-el="bossHpFill"></div>
+            </div>
+          </div>
           <div class="context-prompt" data-el="contextPrompt"></div>
         </div>
 
@@ -210,7 +226,7 @@ export class HUD {
           <div class="teaser-eyebrow">Shift Terminated</div>
           <h2 class="teaser-title flatlined-title">FLATLINED</h2>
           <p class="teaser-copy">The rain washes the avenue clean. The cab meter keeps ticking.</p>
-          <div class="teaser-hint">Press R to retry Act 2</div>
+          <div class="teaser-hint" data-el="flatlinedHint">Press R to retry Act 2</div>
           <button type="button" class="noir-btn" data-action="retry">Retry Act 2</button>
         </div>
       </section>
@@ -264,7 +280,13 @@ export class HUD {
     this.compassDistEl = this.q('[data-el="compassDist"]');
     this.timerPillEl = this.q('[data-el="timer"]');
     this.slowdownPillEl = this.q('[data-el="slowdown"]');
+    this.bossBarEl = this.q('[data-el="bossBar"]');
+    this.bossNameEl = this.q('[data-el="bossName"]');
+    this.bossHpFillEl = this.q('[data-el="bossHpFill"]');
+    this.bossHpTextEl = this.q('[data-el="bossHpText"]');
     this.contextPromptEl = this.q('[data-el="contextPrompt"]');
+    this.flatlinedHintEl = this.q('[data-el="flatlinedHint"]');
+    this.flatlinedBtnEl = this.q('[data-action="retry"]');
 
     this.actPillEl = this.q('[data-el="actPill"]');
     this.audioPillEl = this.q('[data-el="audio"]');
@@ -377,21 +399,21 @@ export class HUD {
 
   syncScreens(state: GameActState, teaserTarget?: GameActState): void {
     this.titleScreen.classList.toggle('hidden', state !== 'MENU');
-    const inGame = state === 'ACT1_TAXI' || state === 'ACT2_HITMAN';
+    const inGame = state === 'ACT1_TAXI' || state === 'ACT2_HITMAN' || state === 'ACT3_UFO';
     this.hudLayer.classList.toggle('hidden', !inGame);
 
-    const showTeaser =
-      state === 'TRANSITION' ||
-      state === 'ACT3_UFO' ||
-      state === 'ACT4_GLITCH';
+    const showTeaser = state === 'TRANSITION' || state === 'ACT4_GLITCH';
     this.teaserScreen.classList.toggle('hidden', !showTeaser);
     this.flatlinedScreen.classList.add('hidden');
+    this.bossBarEl.classList.add('hidden');
 
     if (showTeaser) {
       this.populateTeaser(teaserTarget ?? state);
       this.summaryCashEl.textContent = `$${this.gameState.cash}`;
-      this.summaryRatingEl.textContent = `${this.gameState.rating.toFixed(1)} \u2605`;
-      this.summaryWeirdEl.textContent = `${this.gameState.weirdness} / 13`;
+      this.summaryRatingEl.textContent =
+        this.gameState.ratingOverride || `${this.gameState.rating.toFixed(1)} \u2605`;
+      this.summaryWeirdEl.textContent =
+        this.gameState.weirdness >= 999 ? 'MAX' : `${this.gameState.weirdness} / 13`;
     }
 
     if (state === 'ACT1_TAXI') {
@@ -410,11 +432,19 @@ export class HUD {
       this.timerPillEl.classList.add('hidden');
       this.slowdownPillEl.classList.remove('visible');
       this.renderStats();
+    } else if (state === 'ACT3_UFO') {
+      this.actPillEl.textContent = 'ACT III \u2022 FIRST CONTACT';
+      this.timerPillEl.classList.add('hidden');
+      this.slowdownPillEl.classList.remove('visible');
+      this.renderStats();
     }
   }
 
-  setFlatlinedVisible(visible: boolean): void {
+  setFlatlinedVisible(visible: boolean, actLabel = 'ACT 2'): void {
     this.flatlinedScreen.classList.toggle('hidden', !visible);
+    const nice = actLabel === 'ACT 3' ? 'Act 3' : 'Act 2';
+    this.flatlinedHintEl.textContent = `Press R to retry ${nice}`;
+    this.flatlinedBtnEl.textContent = `Retry ${nice}`;
     if (visible) {
       this.crosshairEl.classList.add('hidden');
       this.contextPromptEl.classList.remove('visible');
@@ -453,11 +483,12 @@ export class HUD {
       return;
     }
     if (target === 'ACT4_GLITCH') {
-      this.teaserEyebrowEl.textContent = 'Act IV Teaser';
-      this.teaserTitleEl.textContent = 'ACT 4: 50000 STARS';
-      this.teaserCopyEl.textContent = 'The city forgets how shadows work.';
-      this.teaserHintEl.textContent = 'Press R to replay';
-      this.replayBtnEl.textContent = 'Replay Act';
+      this.teaserEyebrowEl.textContent = 'Reality Integrity: 0%';
+      this.teaserTitleEl.textContent = 'ACT 4: AI-SLOP APOCALYPSE';
+      this.teaserCopyEl.textContent =
+        'The mothership erupts in green pixels. The Don\'s fedora dissolves into polygons. Five stars wasn\'t a rating—it was a prompt.';
+      this.teaserHintEl.textContent = 'Press R to replay Act 3';
+      this.replayBtnEl.textContent = 'Replay Act 3';
       return;
     }
     this.teaserEyebrowEl.textContent = 'Shift Over · Next Act Locked';
@@ -470,18 +501,89 @@ export class HUD {
 
   renderStats(): void {
     const rating = this.gameState.rating;
-    this.ratingValueEl.textContent = `${rating.toFixed(1)} \u2605`;
-    const filledCount = Math.round(rating);
+    this.ratingValueEl.textContent =
+      this.gameState.ratingOverride && this.gameState.state === 'ACT3_UFO'
+        ? this.gameState.ratingOverride
+        : `${rating.toFixed(1)} \u2605`;
+    const filledCount = this.gameState.state === 'ACT3_UFO' ? 5 : Math.round(rating);
     this.starEls.forEach((star, i) => {
       star.classList.toggle('filled', i < filledCount);
     });
     this.cashEl.textContent = `$${this.gameState.cash}`;
-    if (this.gameState.ratingTag && this.gameState.state === 'ACT2_HITMAN') {
+    if (
+      this.gameState.ratingTag &&
+      (this.gameState.state === 'ACT2_HITMAN' || this.gameState.state === 'ACT3_UFO')
+    ) {
       this.ratingTagEl.textContent = this.gameState.ratingTag;
       this.ratingTagEl.classList.remove('hidden');
     } else {
       this.ratingTagEl.classList.add('hidden');
     }
+  }
+
+  updateAct3(s: Act3Snapshot): void {
+    this.renderStats();
+    const isBoss = s.stage === 'BOSS';
+    this.fareProgressEl.textContent = isBoss ? 'BOSS FIGHT' : `PYLONS ${s.pylonsRemaining} / 3`;
+
+    const onFoot = s.mode === 'ON_FOOT';
+    this.crosshairEl.classList.toggle('hidden', !onFoot);
+    this.combatPanelEl.classList.toggle('hidden', !onFoot);
+    this.speedPanelEl.classList.toggle('hidden', onFoot);
+    this.compassCardEl.classList.toggle('hidden', isBoss || onFoot);
+
+    this.bossBarEl.classList.toggle('hidden', !isBoss);
+    if (isBoss) {
+      this.bossNameEl.textContent = s.bossName;
+      this.bossHpTextEl.textContent = `${s.bossHp} / ${s.bossMaxHp}`;
+      this.bossHpFillEl.style.width = `${Math.max(0, (s.bossHp / s.bossMaxHp) * 100)}%`;
+    }
+
+    this.objectiveBadgeEl.classList.toggle('contract', true);
+    this.objectiveBadgeEl.classList.remove('dropoff');
+    this.objectiveTextEl.textContent = isBoss
+      ? 'Defeat Don Corleone Prime'
+      : `UFO Shields: ${Math.round((s.ufoHp / s.ufoMaxHp) * 100)}%`;
+
+    if (onFoot) {
+      this.controlsHintEl.innerHTML =
+        'WASD Move &bull; SHIFT Sprint &bull; LMB Shoot &bull; F Reload &bull; E Cab &bull; R Retry';
+      this.hpValEl.textContent = `${s.hp}`;
+      this.hpFillEl.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100)}%`;
+      this.hpFillEl.classList.toggle('low', s.hp <= 30);
+
+      this.ammoNumEl.textContent = String(s.ammo);
+      const showReload = s.isReloading || s.ammo <= 6;
+      if (showReload) {
+        this.reloadBadgeEl.textContent = s.isReloading ? 'RELOADING...' : 'LOW AMMO [F]';
+      }
+      this.reloadBadgeEl.classList.toggle('active', showReload);
+      this.targetsValEl.textContent = isBoss
+        ? `BOSS HP: ${s.bossHp}`
+        : `PYLONS: ${s.pylonsRemaining}`;
+    } else {
+      this.controlsHintEl.innerHTML =
+        'WASD Drive &bull; SPACE Drift &bull; E Exit Cab &bull; M Mute &bull; N Next Act &bull; R Retry';
+      this.speedNumEl.textContent = String(Math.round(s.speedKmh));
+      this.speedFillEl.style.width = `${Math.min(100, (s.speedKmh / 122) * 100)}%`;
+      this.driftBadgeEl.classList.toggle('active', s.driftIntensity > 0.24);
+
+      const dx = s.targetX - s.taxiX;
+      const dz = s.targetZ - s.taxiZ;
+      const sinH = Math.sin(s.taxiHeading);
+      const cosH = Math.cos(s.taxiHeading);
+      const localForward = dx * sinH + dz * cosH;
+      const localRight = dx * -cosH + dz * sinH;
+      const angleDeg = Math.atan2(localRight, localForward) * (180 / Math.PI);
+      this.compassArrowEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+      const arrowPath = this.compassArrowEl.querySelector('path');
+      if (arrowPath) arrowPath.setAttribute('fill', '#28ff99');
+      this.compassLabelEl.textContent = isBoss ? 'Boss' : 'UFO';
+      this.compassDistEl.textContent = `${Math.round(s.distance)}m`;
+    }
+
+    this.contextPromptEl.textContent = s.promptText;
+    this.contextPromptEl.classList.toggle('visible', s.promptText.length > 0);
   }
 
   updateAct2(s: Act2Snapshot): void {
