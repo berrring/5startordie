@@ -1,6 +1,13 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DriveInput } from '../core/InputManager';
 import type { BuildingAABB } from '../world/CityGenerator';
+
+const TAXI_MODEL_URL = '/models/taxi.glb';
+const TARGET_TAXI_LENGTH = 4.65;
+const MAX_TAXI_WIDTH = 2.25;
+// Flip to Math.PI if the loaded GLB faces -Z instead of +Z
+const MODEL_YAW_OFFSET = 0;
 
 export interface TaxiCollisionInfo {
   impactSpeed: number;
@@ -65,15 +72,28 @@ function createTaxiSignTexture(): THREE.CanvasTexture {
 export class Taxi {
   readonly root = new THREE.Group();
   private readonly bodyPivot = new THREE.Group();
+  private readonly proceduralBodyGroup = new THREE.Group();
+  private readonly proceduralWheelsGroup = new THREE.Group();
+  private readonly glbWrapper = new THREE.Group();
 
   private readonly frontLeftPivot = new THREE.Group();
   private readonly frontRightPivot = new THREE.Group();
   private readonly wheelSpinMeshes: THREE.Object3D[] = [];
 
   private readonly roofSignMat: THREE.MeshStandardMaterial;
+  private readonly roofBeaconLight: THREE.PointLight;
   private readonly brakeLightMat: THREE.MeshStandardMaterial;
   private readonly tailGlowLight: THREE.PointLight;
   private readonly headlightCones: THREE.Mesh[] = [];
+  private readonly headSpotLights: Array<{
+    light: THREE.SpotLight;
+    target: THREE.Object3D;
+    lens: THREE.Mesh;
+    cone: THREE.Mesh;
+    side: number;
+  }> = [];
+  private readonly rearBrakeLenses: Array<{ mesh: THREE.Mesh; side: number }> = [];
+  private readonly rearBrakeHalos: Array<{ sprite: THREE.Sprite; side: number }> = [];
 
   // Physics state (local forward = +Z, left = +X, right = -X)
   public heading = 0;
@@ -97,6 +117,9 @@ export class Taxi {
 
   constructor() {
     this.root.add(this.bodyPivot);
+    this.bodyPivot.add(this.proceduralBodyGroup);
+    this.bodyPivot.add(this.glbWrapper);
+    this.root.add(this.proceduralWheelsGroup);
 
     const yellowMat = new THREE.MeshStandardMaterial({
       color: 0xf2b51d,
@@ -143,61 +166,61 @@ export class Taxi {
     chassis.position.set(0, 0.42, 0);
     chassis.castShadow = true;
     chassis.receiveShadow = true;
-    this.bodyPivot.add(chassis);
+    this.proceduralBodyGroup.add(chassis);
 
     // Lower body shell
     const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.56, 4.32), yellowMat);
     lowerBody.position.set(0, 0.82, 0);
     lowerBody.castShadow = true;
     lowerBody.receiveShadow = true;
-    this.bodyPivot.add(lowerBody);
+    this.proceduralBodyGroup.add(lowerBody);
 
     // Sculpted front hood (vintage 1940s nose)
     const hood = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.34, 1.52), yellowMat);
     hood.position.set(0, 1.18, 1.24);
     hood.rotation.x = 0.05;
     hood.castShadow = true;
-    this.bodyPivot.add(hood);
+    this.proceduralBodyGroup.add(hood);
 
     // Rounded trunk
     const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.28, 1.05), yellowMat);
     trunk.position.set(0, 1.13, -1.55);
     trunk.rotation.x = -0.1;
     trunk.castShadow = true;
-    this.bodyPivot.add(trunk);
+    this.proceduralBodyGroup.add(trunk);
 
     // Vintage cabin
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.68, 2.02), yellowMat);
     cabin.position.set(0, 1.44, -0.12);
     cabin.castShadow = true;
     cabin.receiveShadow = true;
-    this.bodyPivot.add(cabin);
+    this.proceduralBodyGroup.add(cabin);
 
     // Slightly inset glossy roof cap
     const roofCap = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.14, 1.88), darkYellowMat);
     roofCap.position.set(0, 1.82, -0.12);
     roofCap.castShadow = true;
-    this.bodyPivot.add(roofCap);
+    this.proceduralBodyGroup.add(roofCap);
 
     // Tinted glass wraparound windows
     const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.46, 0.08), glassMat);
     windshield.position.set(0, 1.46, 0.88);
     windshield.rotation.x = -0.18;
-    this.bodyPivot.add(windshield);
+    this.proceduralBodyGroup.add(windshield);
 
     const rearWindow = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.42, 0.08), glassMat);
     rearWindow.position.set(0, 1.46, -1.12);
     rearWindow.rotation.x = 0.22;
-    this.bodyPivot.add(rearWindow);
+    this.proceduralBodyGroup.add(rearWindow);
 
     const sideWindowGeo = new THREE.BoxGeometry(0.06, 0.42, 1.56);
     const sideWinL = new THREE.Mesh(sideWindowGeo, glassMat);
     sideWinL.position.set(0.84, 1.47, -0.12);
-    this.bodyPivot.add(sideWinL);
+    this.proceduralBodyGroup.add(sideWinL);
 
     const sideWinR = new THREE.Mesh(sideWindowGeo, glassMat);
     sideWinR.position.set(-0.84, 1.47, -0.12);
-    this.bodyPivot.add(sideWinR);
+    this.proceduralBodyGroup.add(sideWinR);
 
     // Checkered taxi stripes along both doors
     const stripeTex = createCheckeredStripeTexture();
@@ -209,11 +232,11 @@ export class Taxi {
     const stripeGeo = new THREE.BoxGeometry(0.03, 0.18, 2.35);
     const stripeL = new THREE.Mesh(stripeGeo, stripeMat);
     stripeL.position.set(0.955, 0.88, -0.05);
-    this.bodyPivot.add(stripeL);
+    this.proceduralBodyGroup.add(stripeL);
 
     const stripeR = new THREE.Mesh(stripeGeo, stripeMat);
     stripeR.position.set(-0.955, 0.88, -0.05);
-    this.bodyPivot.add(stripeR);
+    this.proceduralBodyGroup.add(stripeR);
 
     // Vintage bulging fenders over all 4 wheels
     const fenderGeo = new THREE.BoxGeometry(0.38, 0.42, 1.15);
@@ -227,30 +250,30 @@ export class Taxi {
       const f = new THREE.Mesh(fenderGeo, darkYellowMat);
       f.position.set(fx, 0.62, fz);
       f.castShadow = true;
-      this.bodyPivot.add(f);
+      this.proceduralBodyGroup.add(f);
     }
 
     // Running boards between fenders
     const boardGeo = new THREE.BoxGeometry(0.24, 0.08, 1.68);
     const boardL = new THREE.Mesh(boardGeo, chassisDarkMat);
     boardL.position.set(0.98, 0.34, -0.02);
-    this.bodyPivot.add(boardL);
+    this.proceduralBodyGroup.add(boardL);
     const boardR = new THREE.Mesh(boardGeo, chassisDarkMat);
     boardR.position.set(-0.98, 0.34, -0.02);
-    this.bodyPivot.add(boardR);
+    this.proceduralBodyGroup.add(boardR);
 
     // Chrome grille & bumpers
     const grille = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.56, 0.12), chromeMat);
     grille.position.set(0, 0.88, 2.15);
-    this.bodyPivot.add(grille);
+    this.proceduralBodyGroup.add(grille);
 
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.18, 0.24), chromeMat);
     frontBumper.position.set(0, 0.48, 2.28);
-    this.bodyPivot.add(frontBumper);
+    this.proceduralBodyGroup.add(frontBumper);
 
     const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.18, 0.24), chromeMat);
     rearBumper.position.set(0, 0.48, -2.28);
-    this.bodyPivot.add(rearBumper);
+    this.proceduralBodyGroup.add(rearBumper);
 
     // Roof TAXI sign beacon (lights up when free)
     const signTex = createTaxiSignTexture();
@@ -263,11 +286,16 @@ export class Taxi {
     });
     const signBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.34), chassisDarkMat);
     signBase.position.set(0, 1.91, 0.2);
-    this.bodyPivot.add(signBase);
+    this.proceduralBodyGroup.add(signBase);
 
     const roofSign = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.24, 0.26), this.roofSignMat);
     roofSign.position.set(0, 2.06, 0.2);
-    this.bodyPivot.add(roofSign);
+    this.proceduralBodyGroup.add(roofSign);
+
+    // Dedicated warm roof beacon light for both fallback and GLB roof TAXI sign
+    this.roofBeaconLight = new THREE.PointLight(0xffbe44, 1.15, 2.3, 2.0);
+    this.roofBeaconLight.position.set(0, 2.22, 0.2);
+    this.bodyPivot.add(this.roofBeaconLight);
 
     // Front headlights + real SpotLights + volumetric light cones
     const headlightMat = new THREE.MeshStandardMaterial({
@@ -304,9 +332,9 @@ export class Taxi {
         varying vec3 vViewDir;
         void main() {
           // Tip is at vUv.y = 1.0 (at headlight), wide end fades out at vUv.y = 0.0
-          float fresnel = pow(abs(dot(vNormalView, vViewDir)), 1.75);
-          float lengthFade = smoothstep(0.0, 0.55, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
-          float alpha = fresnel * lengthFade * uOpacity;
+          float fresnel = pow(max(abs(dot(vNormalView, vViewDir)), 0.001), 2.4);
+          float lengthFade = smoothstep(0.0, 0.6, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+          float alpha = clamp(fresnel * lengthFade * uOpacity, 0.0, 1.0);
           gl_FragColor = vec4(uColor, alpha);
         }
       `,
@@ -321,13 +349,13 @@ export class Taxi {
       const pod = new THREE.Mesh(headPodGeo, chromeMat);
       pod.rotation.x = Math.PI / 2;
       pod.position.set(hx, 0.86, 2.1);
-      this.bodyPivot.add(pod);
+      this.proceduralBodyGroup.add(pod);
 
       const lens = new THREE.Mesh(lensGeo, headlightMat);
       lens.position.set(hx, 0.86, 2.22);
       this.bodyPivot.add(lens);
 
-      const spot = new THREE.SpotLight(0xfff0cc, 38, 58, 0.44, 0.58, 1.45);
+      const spot = new THREE.SpotLight(0xfff0cc, 30, 56, 0.52, 0.86, 1.55);
       spot.position.set(hx, 0.92, 2.18);
       spot.castShadow = false;
       const target = new THREE.Object3D();
@@ -342,25 +370,54 @@ export class Taxi {
       cone.position.set(hx, 0.56, 8.95);
       this.bodyPivot.add(cone);
       this.headlightCones.push(cone);
+      this.headSpotLights.push({ light: spot, target, lens, cone, side });
     }
 
-    // Rear crimson taillights / brake lights
+    // Sleek recessed crimson taillights / brake lights + soft glow halo sprites
     this.brakeLightMat = new THREE.MeshStandardMaterial({
-      color: 0xff2b2b,
-      emissive: new THREE.Color(0xff1e27),
-      emissiveIntensity: 1.45,
-      roughness: 0.2,
+      color: 0xff2b36,
+      emissive: new THREE.Color(0xff1826),
+      emissiveIntensity: 1.65,
+      roughness: 0.16,
     });
-    const tailGeo = new THREE.BoxGeometry(0.28, 0.16, 0.08);
+    const haloCanvas = document.createElement('canvas');
+    haloCanvas.width = 64;
+    haloCanvas.height = 64;
+    const hctx = haloCanvas.getContext('2d')!;
+    const hg = hctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    hg.addColorStop(0, 'rgba(255, 70, 80, 0.95)');
+    hg.addColorStop(0.35, 'rgba(255, 24, 38, 0.45)');
+    hg.addColorStop(1, 'rgba(255, 16, 28, 0)');
+    hctx.fillStyle = hg;
+    hctx.fillRect(0, 0, 64, 64);
+    const haloTex = new THREE.CanvasTexture(haloCanvas);
+    haloTex.colorSpace = THREE.SRGBColorSpace;
+
+    const tailGeo = new THREE.BoxGeometry(0.26, 0.085, 0.04);
     for (const side of [-1, 1]) {
       const tail = new THREE.Mesh(tailGeo, this.brakeLightMat);
       tail.position.set(side * 0.68, 0.78, -2.18);
       this.bodyPivot.add(tail);
+      this.rearBrakeLenses.push({ mesh: tail, side });
+
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: haloTex,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      halo.position.set(side * 0.68, 0.78, -2.23);
+      halo.scale.set(0.68, 0.42, 1);
+      this.bodyPivot.add(halo);
+      this.rearBrakeHalos.push({ sprite: halo, side });
     }
 
-    // Subtle crimson ground glow positioned behind/below bumper so it doesn't dye yellow body red
-    this.tailGlowLight = new THREE.PointLight(0xff2535, 1.4, 7.0, 2.0);
-    this.tailGlowLight.position.set(0, 0.42, -3.25);
+    // Restrained crimson ground bounce behind bumper
+    this.tailGlowLight = new THREE.PointLight(0xff2232, 1.35, 6.8, 2.0);
+    this.tailGlowLight.position.set(0, 0.36, -3.15);
     this.bodyPivot.add(this.tailGlowLight);
 
     // 4 wheels with whitewalls & chrome hubcaps
@@ -394,29 +451,156 @@ export class Taxi {
     const flWheel = buildWheel();
     this.frontLeftPivot.position.set(0.95, this.wheelRadius, 1.38);
     this.frontLeftPivot.add(flWheel);
-    this.root.add(this.frontLeftPivot);
+    this.proceduralWheelsGroup.add(this.frontLeftPivot);
     this.wheelSpinMeshes.push(flWheel);
 
     const frWheel = buildWheel();
     this.frontRightPivot.position.set(-0.95, this.wheelRadius, 1.38);
     this.frontRightPivot.add(frWheel);
-    this.root.add(this.frontRightPivot);
+    this.proceduralWheelsGroup.add(this.frontRightPivot);
     this.wheelSpinMeshes.push(frWheel);
 
     const rlWheel = buildWheel();
     rlWheel.position.set(0.95, this.wheelRadius, -1.42);
-    this.root.add(rlWheel);
+    this.proceduralWheelsGroup.add(rlWheel);
     this.wheelSpinMeshes.push(rlWheel);
 
     const rrWheel = buildWheel();
     rrWheel.position.set(-0.95, this.wheelRadius, -1.42);
-    this.root.add(rrWheel);
+    this.proceduralWheelsGroup.add(rrWheel);
     this.wheelSpinMeshes.push(rrWheel);
+
+    this.loadTaxiModel(TAXI_MODEL_URL);
+  }
+
+  private loadTaxiModel(url: string): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      url,
+      (gltf) => {
+        const model = gltf.scene;
+
+        // 1. Align longest horizontal axis with +Z and apply yaw offset
+        const rawBox = new THREE.Box3().setFromObject(model);
+        const rawSize = rawBox.getSize(new THREE.Vector3());
+        if (rawSize.x > rawSize.z) {
+          model.rotation.y += Math.PI / 2;
+        }
+        model.rotation.y += MODEL_YAW_OFFSET;
+        model.updateMatrixWorld(true);
+
+        // 2. Uniform scale to match existing road width and collision hull
+        const orientedBox = new THREE.Box3().setFromObject(model);
+        const orientedSize = orientedBox.getSize(new THREE.Vector3());
+        const lengthScale = TARGET_TAXI_LENGTH / Math.max(0.001, orientedSize.z);
+        const widthScale = MAX_TAXI_WIDTH / Math.max(0.001, orientedSize.x);
+        const scale = Math.min(lengthScale, widthScale);
+        model.scale.setScalar(scale);
+        model.updateMatrixWorld(true);
+
+        // 3. Center on X/Z and ground tires flush at y = 0
+        const scaledBox = new THREE.Box3().setFromObject(model);
+        const scaledCenter = scaledBox.getCenter(new THREE.Vector3());
+        model.position.set(-scaledCenter.x, -scaledBox.min.y, -scaledCenter.z);
+        model.updateMatrixWorld(true);
+
+        // 4. Enable shadows and upgrade body paint to glossy wet MeshPhysicalMaterial (clearcoat!)
+        const warmLift = new THREE.Color(0x1f1706);
+        model.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+
+          const upgradeMat = (m: THREE.Material): THREE.Material => {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              const hasEmissive =
+                m.emissive.r + m.emissive.g + m.emissive.b > 0.01 || Boolean(m.emissiveMap);
+              const phys = new THREE.MeshPhysicalMaterial({
+                color: m.color.clone(),
+                map: m.map,
+                normalMap: m.normalMap,
+                roughnessMap: m.roughnessMap,
+                metalnessMap: m.metalnessMap,
+                emissive: hasEmissive ? m.emissive.clone() : warmLift.clone(),
+                emissiveMap: m.emissiveMap,
+                emissiveIntensity: hasEmissive ? m.emissiveIntensity : 0.06,
+                roughness: Math.min(m.roughness, 0.48),
+                metalness: Math.min(m.metalness, 0.45),
+                clearcoat: 0.92,
+                clearcoatRoughness: 0.22,
+                envMapIntensity: 0.88,
+                transparent: m.transparent,
+                opacity: m.opacity,
+              });
+              m.dispose();
+              return phys;
+            }
+            return m;
+          };
+
+          if (Array.isArray(obj.material)) {
+            obj.material = obj.material.map(upgradeMat);
+          } else if (obj.material) {
+            obj.material = upgradeMat(obj.material);
+          }
+        });
+
+        // Clear any previous GLB and mount normalized model
+        this.glbWrapper.clear();
+        this.glbWrapper.add(model);
+        this.glbWrapper.updateMatrixWorld(true);
+
+        // 5. Align headlights, cones, brake lights, roof beacon & drift smoke to normalized Box3
+        const finalBox = new THREE.Box3().setFromObject(model);
+        const size = finalBox.getSize(new THREE.Vector3());
+        const min = finalBox.min;
+        const max = finalBox.max;
+
+        const frontX = size.x * 0.34;
+        const frontY = size.y * 0.42;
+        const frontZ = max.z - 0.05;
+
+        for (const h of this.headSpotLights) {
+          const hx = h.side * frontX;
+          h.lens.position.set(hx, frontY, frontZ + 0.02);
+          h.lens.scale.setScalar(0.85);
+          h.light.position.set(hx, frontY + 0.04, frontZ);
+          h.target.position.set(hx * 0.65, -0.35, frontZ + 17);
+          h.cone.position.set(hx, frontY - 0.28, frontZ + 6.75);
+        }
+
+        const rearX = size.x * 0.34;
+        const rearY = size.y * 0.40;
+        const rearZ = min.z - 0.02;
+        for (const r of this.rearBrakeLenses) {
+          r.mesh.position.set(r.side * rearX, rearY, rearZ);
+          r.mesh.scale.set(1.05, 0.95, 0.9);
+        }
+        for (const h of this.rearBrakeHalos) {
+          h.sprite.position.set(h.side * rearX, rearY, rearZ - 0.07);
+        }
+        this.tailGlowLight.position.set(0, size.y * 0.22, min.z - 0.82);
+
+        this.roofBeaconLight.position.set(0, max.y + 0.22, size.z * 0.04);
+
+        this.rearLeftLocal.set(size.x * 0.44, 0.08, min.z + size.z * 0.22);
+        this.rearRightLocal.set(-size.x * 0.44, 0.08, min.z + size.z * 0.22);
+
+        // Hide procedural fallback now that the real GLB cab is mounted
+        this.proceduralBodyGroup.visible = false;
+        this.proceduralWheelsGroup.visible = false;
+      },
+      undefined,
+      (err) => {
+        console.warn('Could not load /models/taxi.glb, keeping procedural taxi fallback.', err);
+      }
+    );
   }
 
   setOccupied(occupied: boolean): void {
     this.occupied = occupied;
     this.roofSignMat.emissiveIntensity = occupied ? 0.22 : 2.1;
+    this.roofBeaconLight.intensity = occupied ? 0.0 : 1.15;
   }
 
   isOccupied(): boolean {
@@ -555,12 +739,26 @@ export class Taxi {
     this.bodyPivot.rotation.x = this.pitchVisual;
     this.bodyPivot.position.y = Math.sin(this.idleTime * 22) * 0.008;
 
-    // Brake light glow flare (bright lens, restrained rear pool light to keep cab yellow)
-    this.brakeLightMat.emissiveIntensity = isBraking ? 3.2 : 1.35;
-    this.tailGlowLight.intensity = isBraking ? 3.4 : 1.2;
+    // Sleek brake light glow flare + halo sprite intensity
+    this.brakeLightMat.emissiveIntensity = isBraking ? 4.2 : 2.25;
+    this.tailGlowLight.intensity = isBraking ? 4.0 : 1.5;
+    for (const h of this.rearBrakeHalos) {
+      const sm = h.sprite.material as THREE.SpriteMaterial;
+      sm.opacity = isBraking ? 0.95 : 0.62;
+      const sx = isBraking ? 0.98 : 0.72;
+      h.sprite.scale.set(sx, isBraking ? 0.56 : 0.42, 1);
+    }
 
-    // Slight cone flicker for rainy atmosphere
-    const coneOpacity = 0.16 + Math.sin(this.idleTime * 11) * 0.012;
+    // Softly attenuate headlights when parked inches from a wall (avoids harsh bright circles)
+    const wallDist = this.getForwardWallDistance(aabbs, 7.5);
+    const proximity = Math.min(1, Math.max(0, wallDist / 7.5));
+    const spotIntensity = 9 + proximity * 21;
+    for (const h of this.headSpotLights) {
+      h.light.intensity = spotIntensity;
+    }
+
+    // Slight cone flicker for rainy atmosphere + proximity fade (softer & subtler)
+    const coneOpacity = (0.03 + proximity * 0.075) + Math.sin(this.idleTime * 11) * 0.005;
     for (const c of this.headlightCones) {
       const mat = c.material as THREE.ShaderMaterial;
       if (mat.uniforms?.uOpacity) {
@@ -675,5 +873,43 @@ export class Taxi {
     }
 
     return events;
+  }
+
+  private getForwardWallDistance(aabbs: BuildingAABB[], maxDist: number): number {
+    const sinH = Math.sin(this.heading);
+    const cosH = Math.cos(this.heading);
+    const ox = this.root.position.x + sinH * 2.2;
+    const oz = this.root.position.z + cosH * 2.2;
+    const invDx = Math.abs(sinH) > 1e-5 ? 1 / sinH : 1e9;
+    const invDz = Math.abs(cosH) > 1e-5 ? 1 / cosH : 1e9;
+
+    let closest = maxDist;
+    for (const b of aabbs) {
+      const t1x = (b.minX - ox) * invDx;
+      const t2x = (b.maxX - ox) * invDx;
+      const t1z = (b.minZ - oz) * invDz;
+      const t2z = (b.maxZ - oz) * invDz;
+
+      const tmin = Math.max(Math.min(t1x, t2x), Math.min(t1z, t2z));
+      const tmax = Math.min(Math.max(t1x, t2x), Math.max(t1z, t2z));
+      if (tmax >= 0 && tmin <= tmax && tmin < closest) {
+        closest = Math.max(0, tmin);
+      }
+    }
+    return closest;
+  }
+
+  getTaxiAABB(): BuildingAABB {
+    const sinAbs = Math.abs(Math.sin(this.heading));
+    const cosAbs = Math.abs(Math.cos(this.heading));
+    const halfX = cosAbs * 1.15 + sinAbs * 2.35;
+    const halfZ = sinAbs * 1.15 + cosAbs * 2.35;
+    return {
+      minX: this.root.position.x - halfX,
+      maxX: this.root.position.x + halfX,
+      minZ: this.root.position.z - halfZ,
+      maxZ: this.root.position.z + halfZ,
+      height: 1.75,
+    };
   }
 }
