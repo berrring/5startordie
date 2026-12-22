@@ -15,6 +15,7 @@ export class AudioEngine {
 
   private muted = false;
   private lastCollisionMs = 0;
+  private tensionTimer = 0;
 
   unlock(): void {
     if (!this.ctx) {
@@ -193,6 +194,152 @@ export class AudioEngine {
 
     this.playTone(110, now + 0.02, 1.4, 0.07, 'triangle');
     this.playTone(155.56, now + 0.05, 1.5, 0.06, 'sine'); // minor/tritone tension
+  }
+
+  playGunshot(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Punchy low thump
+    const thump = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(195, now);
+    thump.frequency.exponentialRampToValueAtTime(42, now + 0.095);
+    thumpGain.gain.setValueAtTime(0.28, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.12);
+
+    // Sharp gunfire crack noise burst
+    const dur = 0.09;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.2));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450 + Math.random() * 280, now);
+    bp.Q.value = 0.85;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.26, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.masterGain);
+    noise.start(now);
+  }
+
+  playEnemyShot(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.08;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.24));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 980;
+    bp.Q.value = 1.1;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    this.playTone(130, now, 0.06, 0.09, 'sine');
+  }
+
+  playReload(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Mag release click, mag seat clack, bolt rack
+    this.playTone(620, now, 0.06, 0.09, 'square');
+    this.playTone(440, now + 0.52, 0.08, 0.1, 'triangle');
+    this.playTone(780, now + 0.96, 0.07, 0.09, 'sawtooth');
+    this.playTone(960, now + 1.01, 0.06, 0.07, 'square');
+  }
+
+  playHitMarker(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(2400, now, 0.036, 0.085, 'triangle');
+  }
+
+  playPlayerDamage(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(98, now);
+    osc.frequency.exponentialRampToValueAtTime(30, now + 0.18);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  playCashPickup(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(880, now, 0.12, 0.08, 'sine');
+    this.playTone(1318.5, now + 0.07, 0.22, 0.08, 'sine');
+  }
+
+  updateShootoutTension(active: boolean, dt: number): void {
+    if (!active || !this.ctx || !this.masterGain || this.ctx.state !== 'running' || this.muted) {
+      this.tensionTimer = 0;
+      return;
+    }
+    this.tensionTimer -= dt;
+    if (this.tensionTimer <= 0) {
+      this.tensionTimer = 0.625; // ~96 BPM subtle noir heartbeat bass
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(55, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
+      lp.type = 'lowpass';
+      lp.frequency.value = 160;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.085, now + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    }
   }
 
   private playTone(

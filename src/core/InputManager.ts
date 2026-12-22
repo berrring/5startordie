@@ -74,7 +74,16 @@ export class InputManager {
   requestPointerLock(element: HTMLElement): void {
     if (document.pointerLockElement === element) return;
     if (typeof element.requestPointerLock === 'function') {
-      element.requestPointerLock();
+      try {
+        const res = element.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            // Pointer lock may be declined by sandboxed browsers; shooting still works safely
+          });
+        }
+      } catch {
+        // Ignore gracefully
+      }
     }
   }
 

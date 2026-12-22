@@ -104,7 +104,9 @@ export class GameStateManager {
 
   public cash = 0;
   public rating = 5.0;
+  public ratingTag = '';
   public faresCompleted = 0;
+  public contractsCompleted = 0;
   public weirdness = 0;
   public muted = false;
 
@@ -144,16 +146,31 @@ export class GameStateManager {
     this.setState('ACT1_TAXI');
   }
 
+  advanceNextAct(): void {
+    if (this._activeAct === 'ACT1_TAXI') {
+      this.setState('ACT2_HITMAN');
+      return;
+    }
+    this.triggerNextActTeaser();
+  }
+
   triggerNextActTeaser(): void {
+    if (this._activeAct === 'ACT1_TAXI' && this._state === 'ACT1_TAXI') {
+      this.setState('ACT2_HITMAN');
+      return;
+    }
     const nextMap: Record<GameActState, GameActState> = {
       MENU: 'ACT2_HITMAN',
       ACT1_TAXI: 'ACT2_HITMAN',
       ACT2_HITMAN: 'ACT3_UFO',
       ACT3_UFO: 'ACT4_GLITCH',
       ACT4_GLITCH: 'ACT1_TAXI',
-      TRANSITION: 'ACT2_HITMAN',
+      TRANSITION: 'ACT3_UFO',
     };
     const target = nextMap[this._activeAct];
+    if (this._activeAct === 'ACT2_HITMAN') {
+      this.incrementWeirdness(1);
+    }
     this.setState('TRANSITION', target);
   }
 
@@ -162,6 +179,13 @@ export class GameStateManager {
       this.resetAct1Stats();
       this.events.emit('act:restart', { act: 'ACT1_TAXI' });
       this.setState('ACT1_TAXI');
+      return;
+    }
+    if (this._activeAct === 'ACT2_HITMAN') {
+      this.contractsCompleted = 0;
+      this.ratingTag = '';
+      this.events.emit('act:restart', { act: 'ACT2_HITMAN' });
+      this.setState('ACT2_HITMAN');
       return;
     }
     this.events.emit('act:restart', { act: this._activeAct });
@@ -190,7 +214,9 @@ export class GameStateManager {
   resetAct1Stats(): void {
     this.cash = 0;
     this.rating = 5.0;
+    this.ratingTag = '';
     this.faresCompleted = 0;
+    this.contractsCompleted = 0;
     this.weirdness = 0;
   }
 }

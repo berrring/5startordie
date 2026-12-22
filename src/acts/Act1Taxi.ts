@@ -36,6 +36,7 @@ export class Act1Taxi implements ActController {
   }
 
   enter(): void {
+    this.deps.passengers.setVisible(true);
     this.reset();
     this.deps.hud.showToast('Follow the cyan beam to pick up your first fare', 'info');
   }
@@ -146,6 +147,7 @@ export class Act1Taxi implements ActController {
   }
 
   exit(): void {
+    this.deps.passengers.setVisible(false);
     this.deps.audio.updateVehicleAudio(0, 0, 0, false);
   }
 

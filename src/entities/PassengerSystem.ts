@@ -98,10 +98,10 @@ function createBeamMaterial(hexColor: number): THREE.ShaderMaterial {
       varying vec3 vNormalView;
       varying vec3 vViewDir;
       void main() {
-        float fresnel = pow(abs(dot(vNormalView, vViewDir)), 1.85);
-        float verticalFade = pow(1.0 - vUv.y, 2.25);
+        float fresnel = pow(max(abs(dot(vNormalView, vViewDir)), 0.001), 1.85);
+        float verticalFade = pow(max(1.0 - vUv.y, 0.001), 2.25);
         float pulse = 0.78 + 0.22 * sin(uTime * 3.4 + vUv.y * 6.0);
-        float alpha = fresnel * verticalFade * pulse * 0.18;
+        float alpha = clamp(fresnel * verticalFade * pulse * 0.20, 0.0, 1.0);
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
@@ -247,6 +247,10 @@ export class PassengerSystem {
     this.reset();
   }
 
+  setVisible(visible: boolean): void {
+    this.group.visible = visible;
+  }
+
   reset(): void {
     this.fareIndex = 0;
     this.phase = 'PICKUP';
@@ -313,7 +317,7 @@ export class PassengerSystem {
       if (this.completeDelayTimer > 0) {
         this.completeDelayTimer -= dt;
         if (this.completeDelayTimer <= 0) {
-          this.gameState.triggerNextActTeaser();
+          this.gameState.advanceNextAct();
         }
       }
       return;

@@ -142,6 +142,30 @@ export class ParticleSystem {
     }
   }
 
+  emitBloodBurst(x: number, y: number, z: number, nx: number, nz: number): void {
+    const count = 10;
+    for (let i = 0; i < count; i++) {
+      const slot = this.slots[this.cursor];
+      this.cursor = (this.cursor + 1) % this.maxParticles;
+
+      slot.active = true;
+      slot.life = 0;
+      slot.maxLife = 0.26 + Math.random() * 0.22;
+      slot.x = x + (Math.random() - 0.5) * 0.16;
+      slot.y = y + (Math.random() - 0.5) * 0.18;
+      slot.z = z + (Math.random() - 0.5) * 0.16;
+      slot.vx = nx * (2 + Math.random() * 4.5) + (Math.random() - 0.5) * 3.8;
+      slot.vy = 1.2 + Math.random() * 3.5;
+      slot.vz = nz * (2 + Math.random() * 4.5) + (Math.random() - 0.5) * 3.8;
+      slot.drag = 2.0;
+      slot.gravity = 9.5;
+
+      slot.baseR = 0.92 + Math.random() * 0.08;
+      slot.baseG = 0.08 + Math.random() * 0.06;
+      slot.baseB = 0.12;
+    }
+  }
+
   update(dt: number): void {
     const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
     const colAttr = this.points.geometry.getAttribute('color') as THREE.BufferAttribute;
