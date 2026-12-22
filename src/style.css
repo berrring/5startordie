@@ -699,3 +699,260 @@ body,
     bottom: 112px;
   }
 }
+
+/* ================= ACT 2 HITMAN HUD & FX ================= */
+.damage-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 38%,
+    rgba(224, 30, 50, 0.45) 100%
+  );
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.damage-flash.visible {
+  opacity: 1;
+}
+
+.rating-tag {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #ff6b7a;
+  text-shadow: 0 0 10px rgba(255, 46, 68, 0.55);
+}
+
+.rating-tag.hidden {
+  display: none;
+}
+
+.objective-badge.contract {
+  color: #ff5a6b;
+}
+
+.context-prompt {
+  margin-top: 0.3rem;
+  padding: 0.42rem 1.05rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #fff6df;
+  background: rgba(34, 8, 14, 0.86);
+  border: 1px solid rgba(255, 68, 88, 0.78);
+  box-shadow: 0 0 22px rgba(255, 46, 68, 0.35);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.context-prompt.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.crosshair {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.crosshair.hidden {
+  display: none;
+}
+
+.ch-tick {
+  position: absolute;
+  background: rgba(255, 246, 223, 0.9);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+}
+
+.ch-top,
+.ch-bottom {
+  width: 2px;
+  height: 7px;
+  left: 13px;
+}
+
+.ch-top {
+  top: 0;
+}
+
+.ch-bottom {
+  bottom: 0;
+}
+
+.ch-left,
+.ch-right {
+  width: 7px;
+  height: 2px;
+  top: 13px;
+}
+
+.ch-left {
+  left: 0;
+}
+
+.ch-right {
+  right: 0;
+}
+
+.ch-dot {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--noir-amber);
+  top: 12.5px;
+  left: 12.5px;
+}
+
+.hitmarker {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(0.75);
+  transition: opacity 0.08s ease, transform 0.08s ease;
+}
+
+.hitmarker::before,
+.hitmarker::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 3px;
+  width: 22px;
+  height: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+}
+
+.hitmarker::before {
+  transform: rotate(45deg);
+}
+
+.hitmarker::after {
+  transform: rotate(-45deg);
+}
+
+.hitmarker.visible {
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+.hitmarker.kill::before,
+.hitmarker.kill::after {
+  background: #ff2e44;
+  box-shadow: 0 0 12px rgba(255, 46, 68, 0.9);
+}
+
+.hud-combat-panel {
+  position: absolute;
+  bottom: 22px;
+  right: 22px;
+  padding: 0.8rem 1.05rem;
+  min-width: 176px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+  border-right: 3px solid #ff2e44;
+}
+
+.hud-combat-panel.hidden,
+.hud-bottom-right.hidden,
+.compass-card.hidden {
+  display: none;
+}
+
+.combat-row {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  color: var(--noir-muted);
+}
+
+.combat-val {
+  font-weight: 700;
+  color: #f3efe6;
+}
+
+.hp-bar-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.hp-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #e03c3c, #f5b942);
+  transition: width 0.12s ease;
+}
+
+.hp-bar-fill.low {
+  background: #ff2e44;
+}
+
+.combat-ammo-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  font-family: var(--font-mono);
+  margin-top: 0.2rem;
+}
+
+.ammo-num {
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff6df;
+}
+
+.ammo-sep {
+  font-size: 0.8rem;
+  color: var(--noir-muted);
+}
+
+.reload-badge {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--noir-amber);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.reload-badge.active {
+  opacity: 1;
+}
+
+.targets-pill {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  color: #ff6b7a;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 0.28rem;
+}
+
+.flatlined-title {
+  color: #ff3b4f;
+  text-shadow: 0 0 28px rgba(255, 46, 68, 0.65);
+}
