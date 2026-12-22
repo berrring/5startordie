@@ -4,31 +4,39 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import { GameStateManager, type ActController, type GameActState } from './core/GameState';
 import { InputManager } from './core/InputManager';
 import { AudioEngine } from './core/AudioEngine';
 import { CameraRig } from './core/CameraRig';
 import { buildNoirCity } from './world/CityGenerator';
+import { NightSky } from './world/NightSky';
+import { createNoirEnvironment } from './world/NoirEnvironment';
+import { SteamSystem } from './world/SteamSystem';
 import { RainSystem } from './world/RainSystem';
 import { ParticleSystem } from './world/ParticleSystem';
 import { Taxi } from './entities/Taxi';
 import { PassengerSystem } from './entities/PassengerSystem';
 import { HUD } from './ui/HUD';
 import { Act1Taxi } from './acts/Act1Taxi';
+import { Act2Hitman, type Act2Snapshot } from './acts/Act2Hitman';
 
 interface DebugHook {
   getState: () => {
     state: GameActState;
     cash: number;
     rating: number;
+    ratingTag: string;
     faresCompleted: number;
+    contractsCompleted: number;
     weirdness: number;
     muted: boolean;
     speedKmh: number;
     driftIntensity: number;
     taxi: { x: number; z: number; heading: number };
     passenger: ReturnType<PassengerSystem['getSnapshot']>;
+    act2: Act2Snapshot;
   };
   startShift: () => void;
   nextAct: () => void;
@@ -60,55 +68,107 @@ function bootstrap(): void {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  const skyColor = new THREE.Color(0x0d1428);
-  scene.background = skyColor;
-  scene.fog = new THREE.FogExp2(0x0d1428, 0.0082);
+  const fogColor = new THREE.Color(0x162238);
+  scene.background = fogColor;
+  scene.fog = new THREE.FogExp2(0x162238, 0.0072);
+  scene.environment = createNoirEnvironment(renderer);
+
+  const nightSky = new NightSky();
+  scene.add(nightSky.mesh);
 
   const camera = new THREE.PerspectiveCamera(
     56,
     window.innerWidth / window.innerHeight,
-    0.25,
+    0.08,
     260
   );
   camera.position.set(0, 6, -12);
+  scene.add(camera); // required so FPS weapon viewmodel attached to camera renders
 
-  // Carefully tuned bloom: subtle glow on neon, headlights, taillights without washing out scene
+  // Cinematic post-processing: high-threshold bloom + film grain/vignette/split-tone grading
   const composer = new EffectComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
 
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.38, // strength
-    0.36, // radius
-    0.82 // threshold
+    0.34, // strength
+    0.42, // radius
+    0.90  // strict high threshold: only true neon/emissives bloom
   );
   composer.addPass(bloomPass);
 
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
 
-  // ================= LIGHTING (MIDNIGHT NOIR) =================
-  const hemiLight = new THREE.HemisphereLight(0x6382c4, 0x261d18, 1.15);
+  const noirGradePass = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse;
+      uniform float uTime;
+      varying vec2 vUv;
+
+      float grain(vec2 uv, float t) {
+        return fract(sin(dot(uv * 820.0 + t * 17.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      }
+
+      void main() {
+        vec4 base = texture2D(tDiffuse, vUv);
+        vec3 col = clamp(base.rgb, vec3(0.0), vec3(8.0));
+
+        // Subtle cool-shadow / warm-highlight filmic split-tone
+        float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        vec3 shadowTint = vec3(0.95, 0.99, 1.06);
+        vec3 highTint = vec3(1.04, 1.0, 0.94);
+        col *= mix(shadowTint, highTint, smoothstep(0.18, 0.78, lum));
+
+        // Gentle cinematic contrast & saturation balance
+        col = mix(vec3(lum), col, 1.08);
+        col = pow(max(col, vec3(0.0)), vec3(0.97));
+
+        // Subtle dark vignette + delicate film grain
+        vec2 dv = vUv - 0.5;
+        float vig = 1.0 - dot(dv, dv) * 0.52;
+        col *= clamp(vig, 0.72, 1.0);
+        col += grain(vUv, uTime) * 0.022;
+
+        gl_FragColor = vec4(col, base.a);
+      }
+    `,
+  });
+  composer.addPass(noirGradePass);
+
+  // ================= LIGHTING (CINEMATIC RAINY NEO-NOIR) =================
+  const hemiLight = new THREE.HemisphereLight(0x5d7ec2, 0x2b221e, 0.78);
   scene.add(hemiLight);
 
-  const moonLight = new THREE.DirectionalLight(0x8bb2ff, 1.15);
+  const moonLight = new THREE.DirectionalLight(0x95b8ff, 1.08);
   moonLight.position.set(42, 68, -28);
   moonLight.castShadow = true;
-  moonLight.shadow.mapSize.set(1024, 1024);
+  moonLight.shadow.mapSize.set(2048, 2048);
   moonLight.shadow.camera.near = 10;
   moonLight.shadow.camera.far = 180;
-  const shadowSpan = 52;
+  const shadowSpan = 56;
   moonLight.shadow.camera.left = -shadowSpan;
   moonLight.shadow.camera.right = shadowSpan;
   moonLight.shadow.camera.top = shadowSpan;
   moonLight.shadow.camera.bottom = -shadowSpan;
-  moonLight.shadow.bias = -0.0008;
+  moonLight.shadow.bias = -0.0005;
   scene.add(moonLight);
   scene.add(moonLight.target);
 
-  // Faint cool moonlight rim opposite primary moonlight for street/curb depth
-  const rimLight = new THREE.DirectionalLight(0x7ca8f5, 0.52);
+  // Faint cool moonlight rim opposite primary moonlight for crisp wet edge separation
+  const rimLight = new THREE.DirectionalLight(0x6d99e8, 0.45);
   rimLight.position.set(-55, 38, 48);
   rimLight.castShadow = false;
   scene.add(rimLight);
@@ -116,7 +176,7 @@ function bootstrap(): void {
   // Pool of 6 warm amber PointLights dynamically tracking nearest streetlights
   const streetLightPool: THREE.PointLight[] = [];
   for (let i = 0; i < 6; i++) {
-    const pLight = new THREE.PointLight(0xffb44c, 22, 34, 1.7);
+    const pLight = new THREE.PointLight(0xffb44c, 18, 32, 1.75);
     pLight.position.set(0, 6.5, 0);
     scene.add(pLight);
     streetLightPool.push(pLight);
@@ -126,14 +186,17 @@ function bootstrap(): void {
   const city = buildNoirCity();
   scene.add(city.group);
 
+  const steam = new SteamSystem(city.manholePositions);
+  scene.add(steam.group);
+
   const taxi = new Taxi();
   scene.add(taxi.root);
 
-  const particles = new ParticleSystem(300);
+  const particles = new ParticleSystem(360);
   scene.add(particles.points);
 
-  const rain = new RainSystem(2400);
-  scene.add(rain.mesh);
+  const rain = new RainSystem(2800, 190);
+  scene.add(rain.group);
 
   // ================= CORE SYSTEMS =================
   const gameState = new GameStateManager();
@@ -173,6 +236,21 @@ function bootstrap(): void {
     streetLightPool,
   });
 
+  const act2 = new Act2Hitman({
+    scene,
+    camera,
+    canvas,
+    gameState,
+    input,
+    audio,
+    cameraRig,
+    city,
+    particles,
+    taxi,
+    hud,
+    streetLightPool,
+  });
+
   const makeStubAct = (id: GameActState): ActController => ({
     id,
     enter() {
@@ -191,12 +269,19 @@ function bootstrap(): void {
 
   const acts = new Map<GameActState, ActController>([
     ['ACT1_TAXI', act1],
-    ['ACT2_HITMAN', makeStubAct('ACT2_HITMAN')],
+    ['ACT2_HITMAN', act2],
     ['ACT3_UFO', makeStubAct('ACT3_UFO')],
     ['ACT4_GLITCH', makeStubAct('ACT4_GLITCH')],
   ]);
 
   let currentAct: ActController | null = null;
+
+  gameState.events.on('act:restart', ({ act }) => {
+    const controller = acts.get(act);
+    if (controller && controller === currentAct) {
+      controller.reset();
+    }
+  });
 
   gameState.events.on('state:change', ({ to }) => {
     if (to === 'TRANSITION') {
@@ -246,7 +331,9 @@ function bootstrap(): void {
       state: gameState.state,
       cash: gameState.cash,
       rating: gameState.rating,
+      ratingTag: gameState.ratingTag,
       faresCompleted: gameState.faresCompleted,
+      contractsCompleted: gameState.contractsCompleted,
       weirdness: gameState.weirdness,
       muted: gameState.muted,
       speedKmh: taxi.getSpeedKmh(),
@@ -257,6 +344,7 @@ function bootstrap(): void {
         heading: Math.round(taxi.heading * 1000) / 1000,
       },
       passenger: passengers.getSnapshot(taxi.root.position),
+      act2: act2.getSnapshot(),
     }),
     startShift: () => {
       audio.unlock();
@@ -307,23 +395,29 @@ function bootstrap(): void {
       currentAct.update(dt);
     }
 
-    // Keep shadow frustum centered around taxi
-    moonLight.position.set(
-      taxi.root.position.x + 42,
-      68,
-      taxi.root.position.z - 28
-    );
-    moonLight.target.position.copy(taxi.root.position);
+    // Keep shadow frustum centered around active player/camera or taxi
+    const focus = gameState.state === 'ACT2_HITMAN' && act2.getSnapshot().phase === 'ON_FOOT'
+      ? camera.position
+      : taxi.root.position;
+    moonLight.position.set(focus.x + 42, 68, focus.z - 28);
+    moonLight.target.position.copy(focus);
     moonLight.target.updateMatrixWorld();
 
-    // Update rooftop blinking warning beacons
+    // Update rooftop blinking warning beacons & subtle flickering neon signs
     const blinkOn = Math.sin(elapsed * 3.4) > 0.35;
     for (const beacon of city.blinkingLights) {
       beacon.visible = blinkOn;
     }
+    for (const fn of city.flickeringNeons) {
+      const wave = Math.sin(elapsed * 19 + fn.seed) * Math.sin(elapsed * 5.3 + fn.seed * 0.4);
+      fn.material.emissiveIntensity = wave > 0.84 ? fn.baseIntensity * 0.25 : fn.baseIntensity;
+    }
 
+    nightSky.update(elapsed, camera.position);
+    steam.update(dt);
     particles.update(dt);
     rain.update(elapsed, camera.position);
+    noirGradePass.uniforms.uTime.value = elapsed;
 
     composer.render();
   };

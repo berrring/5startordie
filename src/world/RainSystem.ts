@@ -1,91 +1,196 @@
 import * as THREE from 'three';
 
 export class RainSystem {
-  readonly mesh: THREE.LineSegments;
-  private readonly material: THREE.ShaderMaterial;
+  readonly group = new THREE.Group();
+  private readonly streakMaterial: THREE.ShaderMaterial;
+  private readonly splashMaterial: THREE.ShaderMaterial;
 
-  constructor(dropCount = 2400) {
-    const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(dropCount * 2 * 3);
-    const seeds = new Float32Array(dropCount * 2 * 3);
-    const ends = new Float32Array(dropCount * 2);
+  constructor(dropCount = 2800, splashCount = 190) {
+    // ================= 1. THIN MOTION-BLURRED RAIN STREAKS =================
+    // Use thin camera-slanted ribbon quads (instead of chunky stick lines)
+    const streakGeo = new THREE.BufferGeometry();
+    const vertsPerDrop = 6; // 2 triangles per ribbon
+    const totalVerts = dropCount * vertsPerDrop;
+    const positions = new Float32Array(totalVerts * 3);
+    const seeds = new Float32Array(totalVerts * 3);
+    const uvs = new Float32Array(totalVerts * 2);
+
+    const quadUvs = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 0],
+      [1, 1],
+      [0, 1],
+    ];
 
     for (let i = 0; i < dropCount; i++) {
       const rx = Math.random();
       const ry = Math.random();
       const rz = Math.random();
-
-      const base = i * 6;
-      // Head vertex
-      seeds[base] = rx;
-      seeds[base + 1] = ry;
-      seeds[base + 2] = rz;
-      ends[i * 2] = 0;
-
-      // Tail vertex
-      seeds[base + 3] = rx;
-      seeds[base + 4] = ry;
-      seeds[base + 5] = rz;
-      ends[i * 2 + 1] = 1;
+      for (let v = 0; v < vertsPerDrop; v++) {
+        const vi = i * vertsPerDrop + v;
+        seeds[vi * 3] = rx;
+        seeds[vi * 3 + 1] = ry;
+        seeds[vi * 3 + 2] = rz;
+        uvs[vi * 2] = quadUvs[v][0];
+        uvs[vi * 2 + 1] = quadUvs[v][1];
+      }
     }
 
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
-    geometry.setAttribute('aEnd', new THREE.BufferAttribute(ends, 1));
+    streakGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    streakGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
+    streakGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 
-    this.material = new THREE.ShaderMaterial({
+    this.streakMaterial = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uCameraPos: { value: new THREE.Vector3() },
-        uBoxSize: { value: new THREE.Vector3(64, 28, 64) },
-        uWind: { value: new THREE.Vector3(0.45, 0, 0.25) },
-        uColor: { value: new THREE.Color(0x9ec4ff) },
+        uBoxSize: { value: new THREE.Vector3(62, 26, 62) },
+        uWind: { value: new THREE.Vector3(0.7, 0, 0.32) },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aSeed;
-        attribute float aEnd;
-
         uniform float uTime;
         uniform vec3 uCameraPos;
         uniform vec3 uBoxSize;
         uniform vec3 uWind;
 
-        varying float vAlpha;
+        varying vec2 vUv;
+        varying float vDistFade;
 
         void main() {
-          float fallSpeed = 24.0 + aSeed.x * 11.0;
+          vUv = uv;
+
+          float fallSpeed = 26.0 + aSeed.x * 10.0;
           vec3 offset = aSeed * uBoxSize;
           offset.y -= uTime * fallSpeed;
-          offset.x += uTime * uWind.x * 2.2;
-          offset.z += uTime * uWind.z * 2.2;
+          offset.x += uTime * uWind.x * 2.4;
+          offset.z += uTime * uWind.z * 2.4;
 
-          vec3 worldPos;
-          worldPos.x = mod(offset.x - uCameraPos.x + uBoxSize.x * 0.5, uBoxSize.x) - uBoxSize.x * 0.5 + uCameraPos.x;
-          worldPos.y = mod(offset.y - uCameraPos.y + uBoxSize.y * 0.5, uBoxSize.y) - uBoxSize.y * 0.5 + uCameraPos.y;
-          worldPos.z = mod(offset.z - uCameraPos.z + uBoxSize.z * 0.5, uBoxSize.z) - uBoxSize.z * 0.5 + uCameraPos.z;
+          vec3 center;
+          center.x = mod(offset.x - uCameraPos.x + uBoxSize.x * 0.5, uBoxSize.x) - uBoxSize.x * 0.5 + uCameraPos.x;
+          center.y = mod(offset.y - uCameraPos.y + uBoxSize.y * 0.5, uBoxSize.y) - uBoxSize.y * 0.5 + uCameraPos.y;
+          center.z = mod(offset.z - uCameraPos.z + uBoxSize.z * 0.5, uBoxSize.z) - uBoxSize.z * 0.5 + uCameraPos.z;
 
-          // Elongate tail upward & against wind
-          float streakLen = 0.85 + aSeed.z * 0.55;
-          worldPos.y += aEnd * streakLen;
-          worldPos.x -= aEnd * uWind.x * 0.16;
-          worldPos.z -= aEnd * uWind.z * 0.16;
+          // Billboard horizontally toward camera while preserving falling wind direction
+          vec3 toCam = normalize(vec3(uCameraPos.x - center.x, 0.0, uCameraPos.z - center.z) + vec3(0.0001, 0.0, 0.0));
+          vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
+          vec3 streakDir = normalize(vec3(-uWind.x * 0.14, 1.0, -uWind.z * 0.14));
 
-          // Fade drops near outer edges of box and slightly near ground
-          vec3 d = abs(worldPos - uCameraPos) / (uBoxSize * 0.5);
-          float edgeFade = 1.0 - smoothstep(0.65, 1.0, max(d.x, d.z));
-          float groundFade = smoothstep(-0.2, 1.2, worldPos.y);
-          vAlpha = edgeFade * groundFade * (aEnd > 0.5 ? 0.18 : 0.48);
+          float width = 0.018 + aSeed.y * 0.012;
+          float dropLen = 0.95 + aSeed.z * 0.85;
+
+          vec3 worldPos = center
+            + side * (uv.x - 0.5) * width
+            + streakDir * uv.y * dropLen;
+
+          vec3 d = abs(center - uCameraPos) / (uBoxSize * 0.5);
+          float edgeFade = 1.0 - smoothstep(0.58, 1.0, max(d.x, d.z));
+          float groundFade = smoothstep(-0.1, 1.0, worldPos.y);
+          float nearFade = smoothstep(1.2, 4.5, length(center - uCameraPos));
+          vDistFade = edgeFade * groundFade * nearFade * (0.55 + aSeed.z * 0.45);
 
           gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        varying float vAlpha;
+        varying vec2 vUv;
+        varying float vDistFade;
 
         void main() {
-          if (vAlpha <= 0.01) discard;
-          gl_FragColor = vec4(uColor, vAlpha);
+          // Thin soft core + motion-blurred tip-to-tail fade
+          float horiz = 1.0 - abs(vUv.x - 0.5) * 2.0;
+          horiz = pow(max(horiz, 0.001), 1.6);
+          float vert = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+          float alpha = horiz * vert * vDistFade * 0.34;
+          if (alpha < 0.01) discard;
+          vec3 rainCol = mix(vec3(0.62, 0.76, 0.96), vec3(0.92, 0.89, 0.85), vUv.y * 0.35);
+          gl_FragColor = vec4(rainCol, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const streaks = new THREE.Mesh(streakGeo, this.streakMaterial);
+    streaks.frustumCulled = false;
+    this.group.add(streaks);
+
+    // ================= 2. WET ROAD PUDDLE SPLASH RINGS (GPU) =================
+    const splashGeo = new THREE.PlaneGeometry(1, 1);
+    splashGeo.rotateX(-Math.PI / 2);
+
+    const instGeo = new THREE.InstancedBufferGeometry();
+    instGeo.index = splashGeo.index;
+    instGeo.attributes.position = splashGeo.attributes.position;
+    instGeo.attributes.uv = splashGeo.attributes.uv;
+
+    const sSeeds = new Float32Array(splashCount * 3);
+    for (let i = 0; i < splashCount; i++) {
+      sSeeds[i * 3] = Math.random();
+      sSeeds[i * 3 + 1] = Math.random();
+      sSeeds[i * 3 + 2] = Math.random();
+    }
+    instGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(sSeeds, 3));
+    instGeo.instanceCount = splashCount;
+
+    this.splashMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uCenter: { value: new THREE.Vector3() },
+        uArea: { value: 38.0 },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec3 aSeed;
+        uniform float uTime;
+        uniform vec3 uCenter;
+        uniform float uArea;
+
+        varying vec2 vUv;
+        varying float vLife;
+        varying float vDistFade;
+
+        void main() {
+          vUv = uv;
+          float period = 0.55 + aSeed.z * 0.55;
+          float life = fract(uTime / period + aSeed.x * 7.13 + aSeed.y * 3.71);
+          vLife = life;
+
+          // Jump spawn position each cycle wrapped around the camera/car
+          float cycle = floor(uTime / period + aSeed.x * 7.13 + aSeed.y * 3.71);
+          vec2 jitter = fract(sin(vec2(cycle * 12.98 + aSeed.x * 78.23, cycle * 45.12 + aSeed.y * 19.31)) * 43758.5);
+          vec2 worldXZ = jitter * uArea;
+          worldXZ.x = mod(worldXZ.x - uCenter.x + uArea * 0.5, uArea) - uArea * 0.5 + uCenter.x;
+          worldXZ.y = mod(worldXZ.y - uCenter.z + uArea * 0.5, uArea) - uArea * 0.5 + uCenter.z;
+
+          float radius = 0.14 + life * (0.42 + aSeed.z * 0.24);
+          vec3 worldPos = vec3(
+            worldXZ.x + position.x * radius,
+            0.036,
+            worldXZ.y + position.z * radius
+          );
+
+          float dist = length(worldXZ - uCenter.xz) / (uArea * 0.5);
+          vDistFade = 1.0 - smoothstep(0.55, 1.0, dist);
+
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vLife;
+        varying float vDistFade;
+
+        void main() {
+          float r = length(vUv - 0.5) * 2.0;
+          float ringPos = 0.22 + vLife * 0.68;
+          float ring = exp(-pow((r - ringPos) / 0.085, 2.0));
+          float alpha = ring * (1.0 - vLife) * vDistFade * 0.26;
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(0.72, 0.84, 0.98, alpha);
         }
       `,
       transparent: true,
@@ -93,12 +198,16 @@ export class RainSystem {
       blending: THREE.AdditiveBlending,
     });
 
-    this.mesh = new THREE.LineSegments(geometry, this.material);
-    this.mesh.frustumCulled = false;
+    const splashes = new THREE.Mesh(instGeo, this.splashMaterial);
+    splashes.frustumCulled = false;
+    this.group.add(splashes);
+    splashGeo.dispose();
   }
 
   update(timeSec: number, cameraPos: THREE.Vector3): void {
-    this.material.uniforms.uTime.value = timeSec;
-    this.material.uniforms.uCameraPos.value.copy(cameraPos);
+    this.streakMaterial.uniforms.uTime.value = timeSec;
+    this.streakMaterial.uniforms.uCameraPos.value.copy(cameraPos);
+    this.splashMaterial.uniforms.uTime.value = timeSec;
+    this.splashMaterial.uniforms.uCenter.value.copy(cameraPos);
   }
 }
