@@ -182,7 +182,8 @@ export class RadioPlayer {
 
   private playing = false;
   private muted = false;
-  private volume = 0.52;
+  private volume = 0.95;
+  private masterVolume = 0.88;
   private initialized = false;
   private statusMessage = '';
 
@@ -399,10 +400,11 @@ export class RadioPlayer {
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -16;
-      comp.ratio.value = 4;
+      comp.threshold.value = -12;
+      comp.knee.value = 14;
+      comp.ratio.value = 4.5;
       this.busGain = this.ctx.createGain();
-      this.busGain.gain.value = this.muted ? 0 : this.volume * 0.42;
+      this.busGain.gain.value = this.muted ? 0 : this.getSynthGain();
       this.busGain.connect(comp);
       comp.connect(this.ctx.destination);
     }
@@ -564,9 +566,40 @@ export class RadioPlayer {
     this.emit();
   }
 
+  private getSynthGain(): number {
+    return Math.min(1.0, this.masterVolume * this.volume * 0.88);
+  }
+
+  private getLocalVolume(): number {
+    return Math.min(1.0, this.masterVolume * this.volume);
+  }
+
+  private getYouTubeVolume(): number {
+    // Allow YouTube music to hit full 100 loudness cleanly to match engine audio
+    return Math.round(Math.min(1.0, this.masterVolume * this.volume * 1.18) * 100);
+  }
+
+  setMasterVolume(vol: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, vol));
+    this.applyAllVolumes();
+  }
+
+  private applyAllVolumes(): void {
+    this.audioEl.muted = this.muted;
+    this.audioEl.volume = this.muted ? 0 : this.getLocalVolume();
+    if (this.busGain && this.ctx) {
+      this.busGain.gain.setTargetAtTime(
+        this.muted ? 0 : this.getSynthGain(),
+        this.ctx.currentTime,
+        0.04
+      );
+    }
+    this.applyYouTubeVolume();
+  }
+
   private applyYouTubeVolume(): void {
     if (!this.ytPlayer || !this.ytReady) return;
-    this.ytPlayer.setVolume(Math.round(this.volume * 100));
+    this.ytPlayer.setVolume(this.getYouTubeVolume());
     if (this.muted) this.ytPlayer.mute();
     else this.ytPlayer.unMute();
   }
@@ -645,30 +678,13 @@ export class RadioPlayer {
 
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    this.audioEl.volume = this.muted ? 0 : this.volume;
-    if (this.busGain && this.ctx) {
-      this.busGain.gain.setTargetAtTime(
-        this.muted ? 0 : this.volume * 0.42,
-        this.ctx.currentTime,
-        0.04
-      );
-    }
-    this.applyYouTubeVolume();
+    this.applyAllVolumes();
     this.emit();
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    this.audioEl.muted = muted;
-    this.audioEl.volume = muted ? 0 : this.volume;
-    if (this.busGain && this.ctx) {
-      this.busGain.gain.setTargetAtTime(
-        muted ? 0 : this.volume * 0.42,
-        this.ctx.currentTime,
-        0.04
-      );
-    }
-    this.applyYouTubeVolume();
+    this.applyAllVolumes();
     this.emit();
   }
 
@@ -758,7 +774,7 @@ export class RadioPlayer {
       if (!entry) return;
       this.audioEl.src = entry.url;
       this.audioEl.muted = this.muted;
-      this.audioEl.volume = this.muted ? 0 : this.volume;
+      this.audioEl.volume = this.muted ? 0 : this.getLocalVolume();
       void this.audioEl.play().catch(() => {
         // Autoplay blocked until next user gesture
       });

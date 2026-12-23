@@ -116,7 +116,8 @@ export class FreeRoam implements ActController {
       true,
       res.isBoosting,
       res.rpm,
-      spec.enginePitchScale
+      spec.enginePitchScale,
+      taxi.vehicleId
     );
 
     cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting, taxi.vx, taxi.vz);

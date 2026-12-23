@@ -14,6 +14,7 @@ export interface VehicleSpec {
   drivetrain: 'RWD' | 'QUATTRO AWD' | 'AWD';
   tagline: string;
   accentHex: string;
+  stats: { speed: number; accel: number; drift: number };
   maxForward: number;
   boostMaxForward: number;
   accel: number;
@@ -48,6 +49,7 @@ export const VEHICLE_LIST: VehicleSpec[] = [
     drivetrain: 'RWD',
     tagline: 'Rain-soaked classic · Five stars or die',
     accentHex: '#f5b942',
+    stats: { speed: 58, accel: 56, drift: 76 },
     maxForward: 35,
     boostMaxForward: 47,
     accel: 18,
@@ -80,6 +82,7 @@ export const VEHICLE_LIST: VehicleSpec[] = [
     drivetrain: 'QUATTRO AWD',
     tagline: 'Nardo Grey twin-turbo V8 wagon · Unstoppable grip',
     accentHex: '#c8d4e3',
+    stats: { speed: 82, accel: 82, drift: 84 },
     maxForward: 48,
     boostMaxForward: 62,
     accel: 26,
@@ -112,6 +115,7 @@ export const VEHICLE_LIST: VehicleSpec[] = [
     drivetrain: 'RWD',
     tagline: 'Guards Red flat-six scalpel · Razor cornering',
     accentHex: '#ff3b4f',
+    stats: { speed: 86, accel: 88, drift: 88 },
     maxForward: 50,
     boostMaxForward: 64,
     accel: 27,
@@ -144,6 +148,7 @@ export const VEHICLE_LIST: VehicleSpec[] = [
     drivetrain: 'RWD',
     tagline: 'Rosso Corsa mid-engine V8 · Pure drift theater',
     accentHex: '#ff2b2b',
+    stats: { speed: 91, accel: 92, drift: 96 },
     maxForward: 52,
     boostMaxForward: 67,
     accel: 29,
@@ -176,6 +181,7 @@ export const VEHICLE_LIST: VehicleSpec[] = [
     drivetrain: 'AWD',
     tagline: 'French Racing Blue W16 · Brutal hypercar velocity',
     accentHex: '#2e90ff',
+    stats: { speed: 100, accel: 99, drift: 80 },
     maxForward: 58,
     boostMaxForward: 75,
     accel: 34,

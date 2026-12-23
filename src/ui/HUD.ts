@@ -5,6 +5,16 @@ import type { Act3Snapshot } from '../acts/Act3Ufo';
 import type { Act4Snapshot } from '../acts/Act4Glitch';
 import { VEHICLE_LIST, type VehicleId, type VehicleSpec } from '../entities/VehicleCatalog';
 import type { RadioMode, RadioState } from '../core/RadioPlayer';
+import type { GameSettings, GraphicsPreset } from '../core/Settings';
+import type { CameraViewMode } from '../core/CameraRig';
+import { TRACK_LIST, type TrackId } from '../world/TrackGenerator';
+import { loadBestLap, type RaceConfig, type RaceDifficulty, type RaceHudSnapshot } from '../acts/RaceMode';
+
+function fmtRaceTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${String(m).padStart(2, '0')}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
+}
 
 export interface HudTelemetry {
   speedKmh: number;
@@ -107,7 +117,56 @@ export class HUD {
   private readonly overdriveBadgeEl: HTMLElement;
   private readonly controlsHintEl: HTMLElement;
   private readonly titleTaglineEl: HTMLElement;
+  private readonly statSpeedEl: HTMLElement;
+  private readonly statAccelEl: HTMLElement;
+  private readonly statDriftEl: HTMLElement;
   private readonly carPillEls: HTMLElement[] = [];
+
+  // Menu tabs + Race & Story selection + Settings drawer + Race HUD
+  private readonly menuTabBtns: HTMLElement[] = [];
+  private readonly menuTabPanels: HTMLElement[] = [];
+  private readonly storyActBtns: HTMLElement[] = [];
+  private readonly raceTrackCards: HTMLElement[] = [];
+  private readonly raceLapBtns: HTMLElement[] = [];
+  private readonly raceDiffBtns: HTMLElement[] = [];
+  private readonly settingsDrawerEl: HTMLElement;
+  private readonly fpsBadgeEl: HTMLElement;
+  private readonly racePanelEl: HTMLElement;
+  private readonly racePosEl: HTMLElement;
+  private readonly raceLapEl: HTMLElement;
+  private readonly raceTimerEl: HTMLElement;
+  private readonly raceBestEl: HTMLElement;
+  private readonly raceSplitEl: HTMLElement;
+  private readonly raceTrackNameEl: HTMLElement;
+  private readonly raceCountdownEl: HTMLElement;
+  private readonly minimapCanvasEl: HTMLCanvasElement;
+  private readonly raceFinishScreenEl: HTMLElement;
+  private readonly rfRankEl: HTMLElement;
+  private readonly rfTotalEl: HTMLElement;
+  private readonly rfBestEl: HTMLElement;
+  private readonly rfRecordEl: HTMLElement;
+
+  // Settings drawer controls
+  private readonly setPresetBtns: HTMLElement[] = [];
+  private readonly setCamBtns: HTMLElement[] = [];
+  private readonly setMasterInput: HTMLInputElement;
+  private readonly setSfxInput: HTMLInputElement;
+  private readonly setMusicInput: HTMLInputElement;
+  private readonly setSteerInput: HTMLInputElement;
+  private readonly setMasterVal: HTMLElement;
+  private readonly setSfxVal: HTMLElement;
+  private readonly setMusicVal: HTMLElement;
+  private readonly setSteerVal: HTMLElement;
+  private readonly setRadioToggle: HTMLInputElement;
+  private readonly setMinimapToggle: HTMLInputElement;
+  private readonly setSpeedoToggle: HTMLInputElement;
+  private readonly setPopupsToggle: HTMLInputElement;
+  private readonly setFpsToggle: HTMLInputElement;
+
+  private selectedStoryAct: 'ACT1_TAXI' | 'ACT2_HITMAN' | 'ACT3_UFO' | 'ACT4_GLITCH' = 'ACT1_TAXI';
+  private selectedRaceConfig: RaceConfig = { trackId: 'midnight_circuit', laps: 3, difficulty: 'MEDIUM' };
+  private cachedSettings: GameSettings | null = null;
+  private currentState: GameActState = 'MENU';
 
   private readonly crosshairEl: HTMLElement;
   private readonly hitmarkerEl: HTMLElement;
@@ -143,7 +202,9 @@ export class HUD {
     gameState: GameStateManager,
     callbacks: {
       onStartShift: () => void;
+      onStartAct: (act: 'ACT1_TAXI' | 'ACT2_HITMAN' | 'ACT3_UFO' | 'ACT4_GLITCH') => void;
       onStartFreeRoam: () => void;
+      onStartRace: (config: RaceConfig) => void;
       onSelectVehicle: (id: VehicleId) => void;
       onReplayAct: () => void;
       onReturnToMenu: () => void;
@@ -155,6 +216,8 @@ export class HUD {
       onRadioFiles: (files: FileList) => void;
       onRadioMode: (mode: RadioMode) => void;
       onRadioYouTubeUrl: (url: string) => void;
+      onSettingsChange: (partial: Partial<GameSettings>) => void;
+      onSettingsReset: () => void;
     }
   ) {
     this.root = root;
@@ -165,38 +228,89 @@ export class HUD {
         `<button type="button" class="car-pill${idx === 0 ? ' active' : ''}" data-car-id="${v.id}" style="--car-accent:${v.accentHex}">${v.shortName}</button>`
     ).join('');
 
+    const trackCardsHtml = TRACK_LIST.map((tr, idx) => {
+      const best = loadBestLap(tr.id);
+      return `<button type="button" class="track-card${idx === 0 ? ' active' : ''}" data-track-id="${tr.id}" style="--track-accent:${tr.accentHex}">
+        <div class="track-card-top">
+          <span class="track-name">${tr.name}</span>
+          <span class="track-len">${tr.lengthHint}</span>
+        </div>
+        <div class="track-sub">${tr.subtitle}</div>
+        <div class="track-best" data-track-best="${tr.id}">BEST ${best !== null ? fmtRaceTime(best) : '--:--.--'}</div>
+      </button>`;
+    }).join('');
+
     this.root.innerHTML = `
       <div class="vignette"></div>
       <div class="damage-flash" data-el="damageFlash"></div>
 
-      <!-- TITLE SCREEN -->
-      <section class="overlay-screen title-screen" data-screen="title">
-        <div class="title-card">
-          <div class="title-eyebrow">Act I &bull; Midnight Shift</div>
-          <h1 class="title-logo">
-            FIVE STARS
-            <span class="or-die">OR DIE</span>
-          </h1>
-          <p class="title-subtitle">
-            Rain-soaked streets. Five stars on the dash. Three late-night fares who know more about this city than you do.
-          </p>
-          <div class="garage-picker">
-            <div class="garage-label">Select Vehicle</div>
-            <div class="car-pills-row">${carPillsHtml}</div>
-            <div class="garage-tagline" data-el="titleTagline">${VEHICLE_LIST[0].tagline}</div>
+      <!-- MINIMALIST MAIN MENU OVERLAY -->
+      <section class="overlay-screen title-screen minimal-menu" data-screen="title">
+        <div class="menu-topbar">
+          <div class="menu-brand">
+            <div class="menu-eyebrow">Noir Racing &bull; Night Shift</div>
+            <h1 class="menu-logo">FIVE STARS <span class="or-die">OR DIE</span></h1>
           </div>
-          <div class="title-cta-row">
-            <button type="button" class="noir-btn" data-action="start">Start Shift</button>
-            <button type="button" class="noir-btn freeroam-btn" data-action="freeroam">Free Roam</button>
+          <button type="button" class="menu-icon-btn" data-action="openSettings">&#9881; SETTINGS</button>
+        </div>
+
+        <div class="menu-bottom-dock">
+          <!-- Mode Selector Panel (Bottom-Left) -->
+          <div class="hud-panel menu-mode-panel">
+            <div class="mode-tabs">
+              <button type="button" class="mode-tab active" data-menu-tab="story">STORY</button>
+              <button type="button" class="mode-tab" data-menu-tab="race">RACE</button>
+              <button type="button" class="mode-tab" data-menu-tab="freeroam">FREE ROAM</button>
+            </div>
+
+            <div class="mode-pane" data-menu-pane="story">
+              <div class="mode-copy">Four-act noir rampage: taxi shift, hitman setup, UFO boss, glitch finale.</div>
+              <div class="act-pick-row">
+                <button type="button" class="chip-btn active" data-story-act="ACT1_TAXI">ACT 1</button>
+                <button type="button" class="chip-btn" data-story-act="ACT2_HITMAN">ACT 2</button>
+                <button type="button" class="chip-btn" data-story-act="ACT3_UFO">ACT 3</button>
+                <button type="button" class="chip-btn" data-story-act="ACT4_GLITCH">ACT 4</button>
+              </div>
+              <button type="button" class="noir-btn menu-play-btn" data-action="start">PLAY STORY</button>
+            </div>
+
+            <div class="mode-pane hidden" data-menu-pane="race">
+              <div class="track-grid">${trackCardsHtml}</div>
+              <div class="race-opts-row">
+                <div class="opt-group">
+                  <span class="opt-label">LAPS</span>
+                  <button type="button" class="chip-btn" data-race-lap="1">1</button>
+                  <button type="button" class="chip-btn active" data-race-lap="3">3</button>
+                  <button type="button" class="chip-btn" data-race-lap="5">5</button>
+                </div>
+                <div class="opt-group">
+                  <span class="opt-label">AI</span>
+                  <button type="button" class="chip-btn" data-race-diff="EASY">EASY</button>
+                  <button type="button" class="chip-btn active" data-race-diff="MEDIUM">MED</button>
+                  <button type="button" class="chip-btn" data-race-diff="HARD">HARD</button>
+                </div>
+              </div>
+              <button type="button" class="noir-btn freeroam-btn menu-play-btn" data-action="startRace">START RACE</button>
+            </div>
+
+            <div class="mode-pane hidden" data-menu-pane="freeroam">
+              <div class="mode-copy">Open rainy streets, 24 traffic cars, drift combos, boost &amp; your own radio playlist.</div>
+              <button type="button" class="noir-btn freeroam-btn menu-play-btn" data-action="freeroam">ENTER FREE ROAM</button>
+            </div>
           </div>
-          <div class="title-controls">
-            <span><kbd class="kbd">WASD</kbd> Drive</span>
-            <span><kbd class="kbd">SPACE</kbd> Drift</span>
-            <span><kbd class="kbd">SHIFT</kbd> Nitro</span>
-            <span><kbd class="kbd">V</kbd> Car</span>
-            <span><kbd class="kbd">C</kbd> Cam</span>
-            <span><kbd class="kbd">[ ]</kbd> Radio</span>
-            <span><kbd class="kbd">M</kbd> Mute</span>
+
+          <!-- Garage Bar with Stat Bars (Bottom-Right) -->
+          <div class="hud-panel menu-garage-panel">
+            <div class="garage-header">
+              <span class="garage-label">GARAGE</span>
+              <span class="garage-tagline" data-el="titleTagline">${VEHICLE_LIST[0].tagline}</span>
+            </div>
+            <div class="car-pills-row compact">${carPillsHtml}</div>
+            <div class="car-stats-grid">
+              <div class="car-stat"><span>SPEED</span><div class="stat-track"><div class="stat-fill speed" data-el="statSpeed" style="width:${VEHICLE_LIST[0].stats.speed}%"></div></div></div>
+              <div class="car-stat"><span>ACCEL</span><div class="stat-track"><div class="stat-fill accel" data-el="statAccel" style="width:${VEHICLE_LIST[0].stats.accel}%"></div></div></div>
+              <div class="car-stat"><span>DRIFT</span><div class="stat-track"><div class="stat-fill drift" data-el="statDrift" style="width:${VEHICLE_LIST[0].stats.drift}%"></div></div></div>
+            </div>
           </div>
         </div>
       </section>
@@ -262,8 +376,13 @@ export class HUD {
         </div>
 
         <div class="hud-top-right">
-          <div class="hud-panel act-pill" data-el="actPill">ACT I &bull; NOIR TAXI</div>
+          <div class="hud-top-right-row">
+            <div class="fps-pill hidden" data-el="fpsBadge">60 FPS</div>
+            <div class="hud-panel act-pill" data-el="actPill">ACT I &bull; NOIR TAXI</div>
+            <button type="button" class="hud-gear-btn" data-action="openSettingsHud" title="Settings">&#9881;</button>
+          </div>
           <div class="audio-pill" data-el="audio">SOUND ON [M]</div>
+          <canvas width="144" height="144" class="minimap-canvas hidden" data-el="minimapCanvas"></canvas>
           <div class="cookie-toast hidden" data-el="cookieToast">
             <div class="cookie-title">PRIVACY SYNERGY NOTICE</div>
             <div class="cookie-text" data-el="cookieText">We use 4,291 tracking cookies &amp; 1 haunted soul to personalize your cab ride.</div>
@@ -307,6 +426,24 @@ export class HUD {
           </div>
           <div class="car-pills-row compact">${carPillsHtml}</div>
         </div>
+
+        <div class="hud-panel hud-race-panel hidden" data-el="racePanel">
+          <div class="fr-header">
+            <div>
+              <div class="race-pos-big" data-el="racePos">1 / 4</div>
+              <div class="fr-drivetrain" data-el="raceTrackName">MIDNIGHT CIRCUIT</div>
+            </div>
+            <button type="button" class="fr-menu-btn" data-action="raceMenu">MENU</button>
+          </div>
+          <div class="race-metrics">
+            <div><span>LAP</span><strong data-el="raceLap">1 / 3</strong></div>
+            <div><span>TIME</span><strong data-el="raceTimer">00:00.00</strong></div>
+            <div><span>BEST</span><strong data-el="raceBest">--:--.--</strong></div>
+            <div class="race-split" data-el="raceSplit"></div>
+          </div>
+        </div>
+
+        <div class="race-countdown hidden" data-el="raceCountdown">3</div>
 
         <div class="hud-panel radio-widget" data-el="radioWidget">
           <div class="radio-modes">
@@ -448,6 +585,83 @@ export class HUD {
           <div class="teaser-hint">Press R to replay Act 4</div>
         </div>
       </section>
+      <!-- RACE FINISH OVERLAY -->
+      <section class="overlay-screen teaser-screen hidden" data-screen="raceFinish">
+        <div class="teaser-card race-finish-card">
+          <div class="teaser-eyebrow">Checkered Flag</div>
+          <h2 class="teaser-title" data-el="rfRank">1ST PLACE</h2>
+          <div class="record-badge hidden" data-el="rfRecord">NEW LAP RECORD</div>
+          <div class="teaser-summary">
+            <div class="summary-item">
+              <span class="summary-label">Total Time</span>
+              <span class="summary-val" data-el="rfTotal">00:00.00</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Best Lap</span>
+              <span class="summary-val" data-el="rfBest">--:--.--</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Racers</span>
+              <span class="summary-val">4 CARS</span>
+            </div>
+          </div>
+          <div class="ending-actions">
+            <button type="button" class="noir-btn" data-action="raceAgain">Race Again</button>
+            <button type="button" class="noir-btn freeroam-btn" data-action="switchTrack">Switch Track</button>
+            <button type="button" class="noir-btn secondary-btn" data-action="rfMenu">Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PERSISTENT SETTINGS DRAWER -->
+      <aside class="settings-drawer hidden" data-screen="settings">
+        <div class="settings-head">
+          <div>
+            <div class="settings-eyebrow">Preferences</div>
+            <h3>SETTINGS</h3>
+          </div>
+          <button type="button" class="fr-menu-btn" data-action="closeSettings">CLOSE</button>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-label">Graphics Preset</div>
+          <div class="chip-row">
+            <button type="button" class="chip-btn" data-set-preset="LOW">LOW</button>
+            <button type="button" class="chip-btn" data-set-preset="MEDIUM">MEDIUM</button>
+            <button type="button" class="chip-btn" data-set-preset="HIGH">HIGH</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-label">Audio Balance</div>
+          <label class="slider-row"><span>Master</span><input type="range" min="0" max="100" data-el="setMaster" /><strong data-el="setMasterVal">88%</strong></label>
+          <label class="slider-row"><span>Engine / SFX</span><input type="range" min="0" max="100" data-el="setSfx" /><strong data-el="setSfxVal">72%</strong></label>
+          <label class="slider-row"><span>Radio / Music</span><input type="range" min="0" max="100" data-el="setMusic" /><strong data-el="setMusicVal">95%</strong></label>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-label">HUD Visibility</div>
+          <div class="toggle-grid">
+            <label class="toggle-item"><input type="checkbox" data-el="setShowRadio" /><span>Radio</span></label>
+            <label class="toggle-item"><input type="checkbox" data-el="setShowMinimap" /><span>Minimap</span></label>
+            <label class="toggle-item"><input type="checkbox" data-el="setShowSpeedo" /><span>Speedometer</span></label>
+            <label class="toggle-item"><input type="checkbox" data-el="setShowPopups" /><span>Combo Pop-ups</span></label>
+            <label class="toggle-item"><input type="checkbox" data-el="setShowFps" /><span>FPS Counter</span></label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-label">Default Camera</div>
+          <div class="chip-row">
+            <button type="button" class="chip-btn" data-set-cam="CHASE_CLOSE">CLOSE</button>
+            <button type="button" class="chip-btn" data-set-cam="CHASE_FAR">FAR</button>
+            <button type="button" class="chip-btn" data-set-cam="HOOD">HOOD</button>
+          </div>
+          <label class="slider-row"><span>Steering</span><input type="range" min="60" max="150" data-el="setSteer" /><strong data-el="setSteerVal">100%</strong></label>
+        </div>
+
+        <button type="button" class="noir-btn secondary-btn settings-reset-btn" data-action="resetSettings">Reset Defaults</button>
+      </aside>
     `;
 
     this.titleScreen = this.q('[data-screen="title"]');
@@ -520,7 +734,49 @@ export class HUD {
     this.overdriveBadgeEl = this.q('[data-el="overdriveBadge"]');
     this.controlsHintEl = this.q('[data-el="controlsHint"]');
     this.titleTaglineEl = this.q('[data-el="titleTagline"]');
+    this.statSpeedEl = this.q('[data-el="statSpeed"]');
+    this.statAccelEl = this.q('[data-el="statAccel"]');
+    this.statDriftEl = this.q('[data-el="statDrift"]');
     this.carPillEls = Array.from(this.root.querySelectorAll('.car-pill'));
+
+    this.menuTabBtns = Array.from(this.root.querySelectorAll('.mode-tab'));
+    this.menuTabPanels = Array.from(this.root.querySelectorAll('.mode-pane'));
+    this.storyActBtns = Array.from(this.root.querySelectorAll('[data-story-act]'));
+    this.raceTrackCards = Array.from(this.root.querySelectorAll('[data-track-id]'));
+    this.raceLapBtns = Array.from(this.root.querySelectorAll('[data-race-lap]'));
+    this.raceDiffBtns = Array.from(this.root.querySelectorAll('[data-race-diff]'));
+    this.settingsDrawerEl = this.q('[data-screen="settings"]');
+    this.fpsBadgeEl = this.q('[data-el="fpsBadge"]');
+    this.racePanelEl = this.q('[data-el="racePanel"]');
+    this.racePosEl = this.q('[data-el="racePos"]');
+    this.raceLapEl = this.q('[data-el="raceLap"]');
+    this.raceTimerEl = this.q('[data-el="raceTimer"]');
+    this.raceBestEl = this.q('[data-el="raceBest"]');
+    this.raceSplitEl = this.q('[data-el="raceSplit"]');
+    this.raceTrackNameEl = this.q('[data-el="raceTrackName"]');
+    this.raceCountdownEl = this.q('[data-el="raceCountdown"]');
+    this.minimapCanvasEl = this.q('[data-el="minimapCanvas"]') as HTMLCanvasElement;
+    this.raceFinishScreenEl = this.q('[data-screen="raceFinish"]');
+    this.rfRankEl = this.q('[data-el="rfRank"]');
+    this.rfTotalEl = this.q('[data-el="rfTotal"]');
+    this.rfBestEl = this.q('[data-el="rfBest"]');
+    this.rfRecordEl = this.q('[data-el="rfRecord"]');
+
+    this.setPresetBtns = Array.from(this.root.querySelectorAll('[data-set-preset]'));
+    this.setCamBtns = Array.from(this.root.querySelectorAll('[data-set-cam]'));
+    this.setMasterInput = this.q('[data-el="setMaster"]') as HTMLInputElement;
+    this.setSfxInput = this.q('[data-el="setSfx"]') as HTMLInputElement;
+    this.setMusicInput = this.q('[data-el="setMusic"]') as HTMLInputElement;
+    this.setSteerInput = this.q('[data-el="setSteer"]') as HTMLInputElement;
+    this.setMasterVal = this.q('[data-el="setMasterVal"]');
+    this.setSfxVal = this.q('[data-el="setSfxVal"]');
+    this.setMusicVal = this.q('[data-el="setMusicVal"]');
+    this.setSteerVal = this.q('[data-el="setSteerVal"]');
+    this.setRadioToggle = this.q('[data-el="setShowRadio"]') as HTMLInputElement;
+    this.setMinimapToggle = this.q('[data-el="setShowMinimap"]') as HTMLInputElement;
+    this.setSpeedoToggle = this.q('[data-el="setShowSpeedo"]') as HTMLInputElement;
+    this.setPopupsToggle = this.q('[data-el="setShowPopups"]') as HTMLInputElement;
+    this.setFpsToggle = this.q('[data-el="setShowFps"]') as HTMLInputElement;
 
     this.crosshairEl = this.q('[data-el="crosshair"]');
     this.hitmarkerEl = this.q('[data-el="hitmarker"]');
@@ -545,9 +801,110 @@ export class HUD {
     this.summaryRatingEl = this.q('[data-el="summaryRating"]');
     this.summaryWeirdEl = this.q('[data-el="summaryWeird"]');
 
-    this.q('[data-action="start"]').addEventListener('click', callbacks.onStartShift);
+    this.q('[data-action="start"]').addEventListener('click', () => {
+      callbacks.onStartAct(this.selectedStoryAct);
+    });
+    this.q('[data-action="startRace"]').addEventListener('click', () => {
+      callbacks.onStartRace({ ...this.selectedRaceConfig });
+    });
     this.q('[data-action="freeroam"]').addEventListener('click', callbacks.onStartFreeRoam);
     this.q('[data-action="frMenu"]').addEventListener('click', callbacks.onReturnToMenu);
+    this.q('[data-action="raceMenu"]').addEventListener('click', callbacks.onReturnToMenu);
+    this.q('[data-action="rfMenu"]').addEventListener('click', callbacks.onReturnToMenu);
+    this.q('[data-action="raceAgain"]').addEventListener('click', () => {
+      this.raceFinishScreenEl.classList.add('hidden');
+      callbacks.onReplayAct();
+    });
+    this.q('[data-action="switchTrack"]').addEventListener('click', () => {
+      this.selectedRaceConfig.trackId =
+        this.selectedRaceConfig.trackId === 'midnight_circuit' ? 'harbor_touge' : 'midnight_circuit';
+      this.syncRacePickers();
+      this.raceFinishScreenEl.classList.add('hidden');
+      callbacks.onStartRace({ ...this.selectedRaceConfig });
+    });
+
+    // Mode tabs (STORY / RACE / FREE ROAM)
+    for (const tab of this.menuTabBtns) {
+      tab.addEventListener('click', () => {
+        const key = tab.getAttribute('data-menu-tab');
+        for (const t of this.menuTabBtns) t.classList.toggle('active', t === tab);
+        for (const p of this.menuTabPanels) p.classList.toggle('hidden', p.getAttribute('data-menu-pane') !== key);
+      });
+    }
+    for (const btn of this.storyActBtns) {
+      btn.addEventListener('click', () => {
+        const act = btn.getAttribute('data-story-act') as typeof this.selectedStoryAct;
+        this.selectedStoryAct = act;
+        for (const b of this.storyActBtns) b.classList.toggle('active', b === btn);
+      });
+    }
+    for (const card of this.raceTrackCards) {
+      card.addEventListener('click', () => {
+        const tid = card.getAttribute('data-track-id') as TrackId;
+        this.selectedRaceConfig.trackId = tid;
+        this.syncRacePickers();
+      });
+    }
+    for (const btn of this.raceLapBtns) {
+      btn.addEventListener('click', () => {
+        this.selectedRaceConfig.laps = Number(btn.getAttribute('data-race-lap')) as 1 | 3 | 5;
+        this.syncRacePickers();
+      });
+    }
+    for (const btn of this.raceDiffBtns) {
+      btn.addEventListener('click', () => {
+        this.selectedRaceConfig.difficulty = btn.getAttribute('data-race-diff') as RaceDifficulty;
+        this.syncRacePickers();
+      });
+    }
+
+    // Settings drawer open/close & live bindings
+    const toggleSettings = (open?: boolean) => {
+      const next = open ?? this.settingsDrawerEl.classList.contains('hidden');
+      this.settingsDrawerEl.classList.toggle('hidden', !next);
+    };
+    this.q('[data-action="openSettings"]').addEventListener('click', () => toggleSettings(true));
+    this.q('[data-action="openSettingsHud"]').addEventListener('click', () => toggleSettings());
+    this.q('[data-action="closeSettings"]').addEventListener('click', () => toggleSettings(false));
+    this.q('[data-action="resetSettings"]').addEventListener('click', callbacks.onSettingsReset);
+
+    for (const btn of this.setPresetBtns) {
+      btn.addEventListener('click', () => {
+        callbacks.onSettingsChange({ graphics: btn.getAttribute('data-set-preset') as GraphicsPreset });
+      });
+    }
+    for (const btn of this.setCamBtns) {
+      btn.addEventListener('click', () => {
+        callbacks.onSettingsChange({ defaultCamera: btn.getAttribute('data-set-cam') as CameraViewMode });
+      });
+    }
+    this.setMasterInput.addEventListener('input', () =>
+      callbacks.onSettingsChange({ masterVolume: Number(this.setMasterInput.value) / 100 })
+    );
+    this.setSfxInput.addEventListener('input', () =>
+      callbacks.onSettingsChange({ sfxVolume: Number(this.setSfxInput.value) / 100 })
+    );
+    this.setMusicInput.addEventListener('input', () =>
+      callbacks.onSettingsChange({ musicVolume: Number(this.setMusicInput.value) / 100 })
+    );
+    this.setSteerInput.addEventListener('input', () =>
+      callbacks.onSettingsChange({ steerSensitivity: Number(this.setSteerInput.value) / 100 })
+    );
+    this.setRadioToggle.addEventListener('change', () =>
+      callbacks.onSettingsChange({ showRadio: this.setRadioToggle.checked })
+    );
+    this.setMinimapToggle.addEventListener('change', () =>
+      callbacks.onSettingsChange({ showMinimap: this.setMinimapToggle.checked })
+    );
+    this.setSpeedoToggle.addEventListener('change', () =>
+      callbacks.onSettingsChange({ showSpeedometer: this.setSpeedoToggle.checked })
+    );
+    this.setPopupsToggle.addEventListener('change', () =>
+      callbacks.onSettingsChange({ showPopups: this.setPopupsToggle.checked })
+    );
+    this.setFpsToggle.addEventListener('change', () =>
+      callbacks.onSettingsChange({ showFps: this.setFpsToggle.checked })
+    );
     this.replayBtnEl.addEventListener('click', callbacks.onReplayAct);
     this.q('[data-action="retry"]').addEventListener('click', callbacks.onReplayAct);
     this.q('[data-action="replayEnding"]').addEventListener('click', callbacks.onReplayAct);
@@ -645,6 +1002,7 @@ export class HUD {
   }
 
   private spawnArcadePopup(text: string, combo: number, tone: 'gold' | 'cyan' | 'crimson'): void {
+    if (this.cachedSettings && !this.cachedSettings.showPopups) return;
     const el = document.createElement('div');
     el.className = `arcade-popup ${tone}`;
     el.textContent = combo >= 2 ? `${text} (x${combo})` : text;
@@ -714,12 +1072,171 @@ export class HUD {
   setActiveVehicleUI(id: VehicleId): void {
     const spec = VEHICLE_LIST.find((v) => v.id === id) ?? VEHICLE_LIST[0];
     this.titleTaglineEl.textContent = spec.tagline;
+    this.statSpeedEl.style.width = `${spec.stats.speed}%`;
+    this.statAccelEl.style.width = `${spec.stats.accel}%`;
+    this.statDriftEl.style.width = `${spec.stats.drift}%`;
     this.vehicleTagEl.textContent = spec.shortName;
     this.frCarNameEl.textContent = spec.name;
     this.frDrivetrainEl.textContent = spec.drivetrain;
     for (const pill of this.carPillEls) {
       pill.classList.toggle('active', pill.getAttribute('data-car-id') === id);
     }
+  }
+
+  private syncRacePickers(): void {
+    for (const c of this.raceTrackCards) {
+      const tid = c.getAttribute('data-track-id') as TrackId;
+      c.classList.toggle('active', tid === this.selectedRaceConfig.trackId);
+      const bestEl = c.querySelector('[data-track-best]');
+      const best = loadBestLap(tid);
+      if (bestEl) bestEl.textContent = `BEST ${best !== null ? fmtRaceTime(best) : '--:--.--'}`;
+    }
+    for (const b of this.raceLapBtns) {
+      b.classList.toggle('active', Number(b.getAttribute('data-race-lap')) === this.selectedRaceConfig.laps);
+    }
+    for (const b of this.raceDiffBtns) {
+      b.classList.toggle('active', b.getAttribute('data-race-diff') === this.selectedRaceConfig.difficulty);
+    }
+  }
+
+  applySettings(s: GameSettings): void {
+    this.cachedSettings = s;
+    for (const b of this.setPresetBtns) {
+      b.classList.toggle('active', b.getAttribute('data-set-preset') === s.graphics);
+    }
+    for (const b of this.setCamBtns) {
+      b.classList.toggle('active', b.getAttribute('data-set-cam') === s.defaultCamera);
+    }
+    this.setMasterInput.value = String(Math.round(s.masterVolume * 100));
+    this.setSfxInput.value = String(Math.round(s.sfxVolume * 100));
+    this.setMusicInput.value = String(Math.round(s.musicVolume * 100));
+    this.setSteerInput.value = String(Math.round(s.steerSensitivity * 100));
+    this.setMasterVal.textContent = `${Math.round(s.masterVolume * 100)}%`;
+    this.setSfxVal.textContent = `${Math.round(s.sfxVolume * 100)}%`;
+    this.setMusicVal.textContent = `${Math.round(s.musicVolume * 100)}%`;
+    this.setSteerVal.textContent = `${Math.round(s.steerSensitivity * 100)}%`;
+
+    this.setRadioToggle.checked = s.showRadio;
+    this.setMinimapToggle.checked = s.showMinimap;
+    this.setSpeedoToggle.checked = s.showSpeedometer;
+    this.setPopupsToggle.checked = s.showPopups;
+    this.setFpsToggle.checked = s.showFps;
+
+    this.fpsBadgeEl.classList.toggle('hidden', !s.showFps);
+    this.radioWidgetEl.classList.toggle('settings-hidden', !s.showRadio);
+    this.speedPanelEl.classList.toggle('settings-hidden', !s.showSpeedometer);
+    this.popupStackEl.classList.toggle('hidden', !s.showPopups);
+    if (this.currentState === 'RACE') {
+      this.minimapCanvasEl.classList.toggle('hidden', !s.showMinimap);
+    }
+  }
+
+  updateFps(fps: number): void {
+    if (!this.cachedSettings?.showFps) return;
+    this.fpsBadgeEl.textContent = `${Math.round(fps)} FPS`;
+  }
+
+  setRaceFinishVisible(
+    visible: boolean,
+    rank = 1,
+    totalSec = 0,
+    bestLapSec: number | null = null,
+    isNewRecord = false
+  ): void {
+    this.raceFinishScreenEl.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const ord = rank === 1 ? '1ST PLACE' : rank === 2 ? '2ND PLACE' : rank === 3 ? '3RD PLACE' : '4TH PLACE';
+    this.rfRankEl.textContent = ord;
+    this.rfTotalEl.textContent = fmtRaceTime(totalSec);
+    this.rfBestEl.textContent = bestLapSec !== null ? fmtRaceTime(bestLapSec) : '--:--.--';
+    this.rfRecordEl.classList.toggle('hidden', !isNewRecord);
+    this.syncRacePickers();
+  }
+
+  updateRace(t: RaceHudSnapshot): void {
+    this.updateComboDisplay();
+    this.speedNumEl.textContent = String(Math.round(t.speedKmh));
+    this.speedFillEl.style.width = `${Math.min(100, (t.speedKmh / (t.vehicle.maxDisplayKmh * 1.24)) * 100)}%`;
+    this.driftBadgeEl.classList.toggle('active', t.driftIntensity > 0.24);
+    this.updateNitroBar(t.boostCharge, t.isBoosting);
+    this.updateGearRpm(t.gear, t.rpm, t.vehicle.shortName);
+
+    this.racePosEl.textContent = `${t.position} / ${t.totalRacers}`;
+    this.raceTrackNameEl.textContent = t.trackName.toUpperCase();
+    this.raceLapEl.textContent = `${t.lap} / ${t.totalLaps}`;
+    this.raceTimerEl.textContent = fmtRaceTime(t.lapTimeSec);
+    this.raceBestEl.textContent = t.bestLapSec !== null ? fmtRaceTime(t.bestLapSec) : '--:--.--';
+    if (t.splitDeltaSec !== null) {
+      const sign = t.splitDeltaSec <= 0 ? '' : '+';
+      this.raceSplitEl.textContent = `${sign}${t.splitDeltaSec.toFixed(2)}s`;
+      this.raceSplitEl.className = `race-split ${t.splitDeltaSec <= 0 ? 'ahead' : 'behind'}`;
+    } else {
+      this.raceSplitEl.textContent = '';
+    }
+
+    this.raceCountdownEl.classList.toggle('hidden', !t.countdownText);
+    if (t.countdownText) {
+      this.raceCountdownEl.textContent = t.countdownText;
+      this.raceCountdownEl.classList.toggle('go', t.countdownText === 'GO!');
+    }
+
+    if (!this.cachedSettings || this.cachedSettings.showMinimap) {
+      this.minimapCanvasEl.classList.remove('hidden');
+      this.drawMinimap(t.minimap);
+    } else {
+      this.minimapCanvasEl.classList.add('hidden');
+    }
+  }
+
+  private drawMinimap(mm: RaceHudSnapshot['minimap']): void {
+    const ctx = this.minimapCanvasEl.getContext('2d');
+    if (!ctx || mm.points.length < 2) return;
+    const w = this.minimapCanvasEl.width;
+    const h = this.minimapCanvasEl.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = 'rgba(6, 10, 20, 0.78)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(53, 230, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+
+    // Track loop spline
+    ctx.beginPath();
+    mm.points.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(p.x * w, p.y * h);
+      else ctx.lineTo(p.x * w, p.y * h);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(200, 220, 250, 0.52)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = '#35e6ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Start/finish dot
+    ctx.fillStyle = '#f5b942';
+    ctx.beginPath();
+    ctx.arc(mm.points[0].x * w, mm.points[0].y * h, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // AI rivals
+    for (const r of mm.rivals) {
+      ctx.fillStyle = r.color;
+      ctx.beginPath();
+      ctx.arc(r.x * w, r.y * h, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Player chevron
+    ctx.fillStyle = '#fff6df';
+    ctx.strokeStyle = '#ff3da6';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(mm.player.x * w, mm.player.y * h, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
 
   getYouTubeMountElement(): HTMLElement {
@@ -759,9 +1276,12 @@ export class HUD {
   }
 
   syncScreens(state: GameActState, teaserTarget?: GameActState): void {
+    this.currentState = state;
     this.titleScreen.classList.toggle('hidden', state !== 'MENU');
+    if (state === 'MENU') this.syncRacePickers();
     const inGame =
       state === 'FREE_ROAM' ||
+      state === 'RACE' ||
       state === 'ACT1_TAXI' ||
       state === 'ACT2_HITMAN' ||
       state === 'ACT3_UFO' ||
@@ -769,10 +1289,15 @@ export class HUD {
     this.hudLayer.classList.toggle('hidden', !inGame);
 
     const isFreeRoam = state === 'FREE_ROAM';
+    const isRace = state === 'RACE';
     this.freeRoamPanelEl.classList.toggle('hidden', !isFreeRoam);
-    this.storyTopLeftEl.classList.toggle('hidden', isFreeRoam);
+    this.racePanelEl.classList.toggle('hidden', !isRace);
+    this.storyTopLeftEl.classList.toggle('hidden', isFreeRoam || isRace);
     this.radioWidgetEl.classList.toggle('hidden', !inGame);
     this.radioWidgetEl.classList.remove('fps-hidden');
+    this.minimapCanvasEl.classList.toggle('hidden', !isRace || (this.cachedSettings ? !this.cachedSettings.showMinimap : false));
+    this.raceCountdownEl.classList.add('hidden');
+    this.raceFinishScreenEl.classList.add('hidden');
 
     const showTeaser = state === 'TRANSITION';
     this.teaserScreen.classList.toggle('hidden', !showTeaser);
@@ -801,7 +1326,19 @@ export class HUD {
       this.endingRatingEl.textContent = '5.00 \u2605 / 0.00 \u2605';
     }
 
-    if (isFreeRoam) {
+    if (isRace) {
+      this.actPillEl.textContent = 'RACE MODE \u2022 NIGHT GP';
+      this.controlsHintEl.innerHTML =
+        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; C Cam &bull; [ ] Radio &bull; R Restart';
+      this.crosshairEl.classList.add('hidden');
+      this.combatPanelEl.classList.add('hidden');
+      this.speedPanelEl.classList.remove('hidden');
+      this.compassCardEl.classList.add('hidden');
+      this.timerPillEl.classList.add('hidden');
+      this.slowdownPillEl.classList.remove('visible');
+      this.contextPromptEl.classList.remove('visible');
+      this.ratingTagEl.classList.add('hidden');
+    } else if (isFreeRoam) {
       this.actPillEl.textContent = 'FREE ROAM \u2022 MIDNIGHT CRUISE';
       this.controlsHintEl.innerHTML =
         'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; V Car &bull; C Cam &bull; [ ] Radio &bull; M Mute';

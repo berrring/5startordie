@@ -1,11 +1,144 @@
+import type { VehicleId } from '../entities/VehicleCatalog';
+
+interface EngineProfile {
+  mainWave: OscillatorType;
+  harmWave: OscillatorType;
+  subWave: OscillatorType;
+  baseHz: number;
+  maxHz: number;
+  harmMult: number;
+  subMult: number;
+  harmGain: number;
+  subGain: number;
+  filterMin: number;
+  filterMax: number;
+  filterQ: number;
+  presenceHz: number;
+  presenceGainDb: number;
+  turboAmount: number;
+  turboBaseHz: number;
+  turboSweepHz: number;
+  volumeScale: number;
+}
+
+const ENGINE_PROFILES: Record<VehicleId, EngineProfile> = {
+  taxi: {
+    mainWave: 'sawtooth',
+    harmWave: 'triangle',
+    subWave: 'sine',
+    baseHz: 48,
+    maxHz: 128,
+    harmMult: 1.0,
+    subMult: 0.5,
+    harmGain: 0.25,
+    subGain: 0.48,
+    filterMin: 180,
+    filterMax: 780,
+    filterQ: 1.5,
+    presenceHz: 620,
+    presenceGainDb: 1.5,
+    turboAmount: 0,
+    turboBaseHz: 600,
+    turboSweepHz: 400,
+    volumeScale: 0.9,
+  },
+  audi_rs6: {
+    mainWave: 'sawtooth',
+    harmWave: 'square',
+    subWave: 'triangle',
+    baseHz: 42,
+    maxHz: 148,
+    harmMult: 0.75, // cross-plane twin-turbo V8 growl
+    subMult: 0.5,
+    harmGain: 0.34,
+    subGain: 0.62,
+    filterMin: 210,
+    filterMax: 1220,
+    filterQ: 2.3,
+    presenceHz: 460,
+    presenceGainDb: 4.5,
+    turboAmount: 0.032,
+    turboBaseHz: 780,
+    turboSweepHz: 920,
+    volumeScale: 1.08,
+  },
+  porsche_911: {
+    mainWave: 'sawtooth',
+    harmWave: 'sawtooth',
+    subWave: 'triangle',
+    baseHz: 66,
+    maxHz: 245,
+    harmMult: 1.5, // metallic high-revving flat-6 fifth harmonic
+    subMult: 0.5,
+    harmGain: 0.38,
+    subGain: 0.35,
+    filterMin: 320,
+    filterMax: 1850,
+    filterQ: 2.8,
+    presenceHz: 1180,
+    presenceGainDb: 4.0,
+    turboAmount: 0.01,
+    turboBaseHz: 1100,
+    turboSweepHz: 650,
+    volumeScale: 0.96,
+  },
+  ferrari_488: {
+    mainWave: 'sawtooth',
+    harmWave: 'sawtooth',
+    subWave: 'triangle',
+    baseHz: 60,
+    maxHz: 230,
+    harmMult: 1.333, // raspy flat-plane V8 bark
+    subMult: 0.5,
+    harmGain: 0.42,
+    subGain: 0.38,
+    filterMin: 300,
+    filterMax: 1980,
+    filterQ: 3.1,
+    presenceHz: 1020,
+    presenceGainDb: 5.0,
+    turboAmount: 0.024,
+    turboBaseHz: 960,
+    turboSweepHz: 860,
+    volumeScale: 1.0,
+  },
+  bugatti_chiron: {
+    mainWave: 'triangle',
+    harmWave: 'sawtooth',
+    subWave: 'sine',
+    baseHz: 38,
+    maxHz: 138,
+    harmMult: 1.25, // smooth massive W16 turbine drone
+    subMult: 0.5,
+    harmGain: 0.36,
+    subGain: 0.78,
+    filterMin: 180,
+    filterMax: 1120,
+    filterQ: 1.8,
+    presenceHz: 360,
+    presenceGainDb: 5.5,
+    turboAmount: 0.048,
+    turboBaseHz: 520,
+    turboSweepHz: 1180,
+    volumeScale: 1.12,
+  },
+};
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
 
   private engineOscMain: OscillatorNode | null = null;
+  private engineOscHarm: OscillatorNode | null = null;
   private engineOscSub: OscillatorNode | null = null;
+  private engineHarmGain: GainNode | null = null;
+  private engineSubGain: GainNode | null = null;
+  private engineTurboOsc: OscillatorNode | null = null;
+  private engineTurboGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private enginePresence: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
+  private currentProfileId: VehicleId = 'taxi';
 
   private rainGain: GainNode | null = null;
 
@@ -14,10 +147,16 @@ export class AudioEngine {
   private screechGain: GainNode | null = null;
 
   private muted = false;
+  private masterVolume = 0.88;
+  private sfxVolume = 0.72;
   private lastCollisionMs = 0;
   private tensionTimer = 0;
   private ufoHumTimer = 0;
   private glitchStutterTimer = 0;
+
+  private effectiveGain(): number {
+    return this.muted ? 0 : Math.min(1, this.masterVolume * this.sfxVolume);
+  }
 
   unlock(): void {
     if (!this.ctx) {
@@ -28,12 +167,20 @@ export class AudioEngine {
 
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.72;
-      this.masterGain.connect(this.ctx.destination);
+      this.masterGain.gain.value = this.effectiveGain();
+
+      // Gentle soft limiter so engine/SFX punch cleanly alongside full-volume music
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -10;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 5;
+      this.masterGain.connect(limiter);
+      limiter.connect(this.ctx.destination);
 
       this.setupEngineLayer();
       this.setupRainLayer();
       this.setupScreechLayer();
+      this.applyEngineProfile(this.currentProfileId);
     }
 
     if (this.ctx.state === 'suspended') {
@@ -45,12 +192,40 @@ export class AudioEngine {
     return this.muted;
   }
 
+  setVolumes(master: number, sfx: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, master));
+    this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.effectiveGain(), this.ctx.currentTime, 0.04);
+    }
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, now, 0.04);
+      this.masterGain.gain.setTargetAtTime(this.effectiveGain(), now, 0.04);
     }
+  }
+
+  setVehicleProfile(id: VehicleId): void {
+    this.currentProfileId = id;
+    this.applyEngineProfile(id);
+  }
+
+  private applyEngineProfile(id: VehicleId): void {
+    if (!this.engineOscMain || !this.engineOscHarm || !this.engineOscSub || !this.engineFilter || !this.enginePresence || !this.engineHarmGain || !this.engineSubGain) {
+      return;
+    }
+    const p = ENGINE_PROFILES[id];
+    this.engineOscMain.type = p.mainWave;
+    this.engineOscHarm.type = p.harmWave;
+    this.engineOscSub.type = p.subWave;
+    this.engineHarmGain.gain.value = p.harmGain;
+    this.engineSubGain.gain.value = p.subGain;
+    this.engineFilter.Q.value = p.filterQ;
+    this.enginePresence.frequency.value = p.presenceHz;
+    this.enginePresence.gain.value = p.presenceGainDb;
   }
 
   toggleMute(): boolean {
@@ -65,48 +240,58 @@ export class AudioEngine {
     isPlaying: boolean,
     isBoosting = false,
     rpm = -1,
-    pitchScale = 1.0
+    pitchScale = 1.0,
+    vehicleId?: VehicleId
   ): void {
+    if (vehicleId && vehicleId !== this.currentProfileId) {
+      this.setVehicleProfile(vehicleId);
+    }
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    const p = ENGINE_PROFILES[this.currentProfileId];
 
-    if (this.engineOscMain && this.engineOscSub && this.engineFilter && this.engineGain) {
-      const speedNorm = Math.min(1.5, Math.max(0, speedKmh / 150));
-      let baseFreq: number;
-      if (isPlaying && rpm >= 0) {
-        baseFreq = (48 + rpm * 124 + (isBoosting ? 36 : 0)) * pitchScale;
-      } else {
-        const gearCycle =
-          speedNorm < 0.34
-            ? speedNorm / 0.34
-            : speedNorm < 0.68
-              ? (speedNorm - 0.34) / 0.34
-              : (speedNorm - 0.68) / 0.32;
-        baseFreq = isPlaying
-          ? (52 + speedNorm * 82 + gearCycle * 30 + Math.abs(throttle) * 18 + (isBoosting ? 38 : 0)) *
-            pitchScale
-          : 40;
-      }
+    if (
+      this.engineOscMain &&
+      this.engineOscHarm &&
+      this.engineOscSub &&
+      this.engineFilter &&
+      this.engineGain &&
+      this.engineTurboOsc &&
+      this.engineTurboGain
+    ) {
+      const speedNorm = Math.min(1.3, Math.max(0, speedKmh / 160));
+      const r = rpm >= 0 ? Math.min(1.15, Math.max(0.12, rpm)) : Math.min(1.05, 0.16 + speedNorm * 0.85);
+      const baseFreq = isPlaying
+        ? (p.baseHz + r * (p.maxHz - p.baseHz) + (isBoosting ? 24 : 0)) * (rpm >= 0 ? 1.0 : pitchScale)
+        : p.baseHz * 0.82;
       const cutoff = isPlaying
-        ? 220 + (rpm >= 0 ? rpm * 1250 : speedNorm * 950) + Math.abs(throttle) * 380 + (isBoosting ? 650 : 0)
+        ? p.filterMin + r * (p.filterMax - p.filterMin) + Math.abs(throttle) * 280 + (isBoosting ? 480 : 0)
         : 150;
       const vol = isPlaying
-        ? 0.068 + (rpm >= 0 ? rpm * 0.085 : speedNorm * 0.08) + Math.abs(throttle) * 0.03 + (isBoosting ? 0.048 : 0)
-        : 0.025;
+        ? (0.048 + r * 0.068 + Math.abs(throttle) * 0.025 + (isBoosting ? 0.036 : 0)) * p.volumeScale
+        : 0.018;
 
-      this.engineOscMain.frequency.setTargetAtTime(baseFreq, now, 0.045);
-      this.engineOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.045);
+      this.engineOscMain.frequency.setTargetAtTime(baseFreq, now, 0.04);
+      this.engineOscHarm.frequency.setTargetAtTime(baseFreq * p.harmMult, now, 0.04);
+      this.engineOscSub.frequency.setTargetAtTime(baseFreq * p.subMult, now, 0.045);
       this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
       this.engineGain.gain.setTargetAtTime(vol, now, 0.055);
+
+      const turboLevel =
+        isPlaying && p.turboAmount > 0
+          ? p.turboAmount * (0.25 + r * 0.85) * (throttle > 0.1 || isBoosting ? 1.25 : 0.35) + (isBoosting ? 0.018 : 0)
+          : 0;
+      this.engineTurboOsc.frequency.setTargetAtTime(p.turboBaseHz + r * p.turboSweepHz, now, 0.08);
+      this.engineTurboGain.gain.setTargetAtTime(turboLevel, now, 0.07);
     }
 
     if (this.rainGain) {
-      this.rainGain.gain.setTargetAtTime(isPlaying ? 0.14 : 0.11, now, 0.25);
+      this.rainGain.gain.setTargetAtTime(isPlaying ? 0.11 : 0.085, now, 0.25);
     }
 
     if (this.screechGain && this.screechFilter && this.screechTone) {
       const s = isPlaying ? Math.min(1, Math.max(0, driftIntensity)) : 0;
-      const vol = s > 0.08 ? s * 0.15 : 0;
+      const vol = s > 0.08 ? s * 0.13 : 0;
       this.screechGain.gain.setTargetAtTime(vol, now, 0.035);
       this.screechFilter.frequency.setTargetAtTime(1380 + s * 480, now, 0.05);
       this.screechTone.frequency.setTargetAtTime(890 + s * 200, now, 0.05);
@@ -706,25 +891,58 @@ export class AudioEngine {
     this.engineOscMain.type = 'sawtooth';
     this.engineOscMain.frequency.value = 46;
 
+    this.engineOscHarm = this.ctx.createOscillator();
+    this.engineOscHarm.type = 'triangle';
+    this.engineOscHarm.frequency.value = 46;
+
     this.engineOscSub = this.ctx.createOscillator();
-    this.engineOscSub.type = 'triangle';
+    this.engineOscSub.type = 'sine';
     this.engineOscSub.frequency.value = 23;
+
+    this.engineHarmGain = this.ctx.createGain();
+    this.engineHarmGain.gain.value = 0.25;
+
+    this.engineSubGain = this.ctx.createGain();
+    this.engineSubGain.gain.value = 0.45;
 
     this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 180;
     this.engineFilter.Q.value = 2.0;
 
+    this.enginePresence = this.ctx.createBiquadFilter();
+    this.enginePresence.type = 'peaking';
+    this.enginePresence.frequency.value = 600;
+    this.enginePresence.Q.value = 1.1;
+    this.enginePresence.gain.value = 2.0;
+
     this.engineGain = this.ctx.createGain();
     this.engineGain.gain.value = 0.02;
 
+    this.engineTurboOsc = this.ctx.createOscillator();
+    this.engineTurboOsc.type = 'sine';
+    this.engineTurboOsc.frequency.value = 820;
+
+    this.engineTurboGain = this.ctx.createGain();
+    this.engineTurboGain.gain.value = 0;
+
     this.engineOscMain.connect(this.engineFilter);
-    this.engineOscSub.connect(this.engineFilter);
-    this.engineFilter.connect(this.engineGain);
+    this.engineOscHarm.connect(this.engineHarmGain);
+    this.engineHarmGain.connect(this.engineFilter);
+    this.engineOscSub.connect(this.engineSubGain);
+    this.engineSubGain.connect(this.engineFilter);
+
+    this.engineFilter.connect(this.enginePresence);
+    this.enginePresence.connect(this.engineGain);
     this.engineGain.connect(this.masterGain);
 
+    this.engineTurboOsc.connect(this.engineTurboGain);
+    this.engineTurboGain.connect(this.masterGain);
+
     this.engineOscMain.start();
+    this.engineOscHarm.start();
     this.engineOscSub.start();
+    this.engineTurboOsc.start();
   }
 
   private setupRainLayer(): void {
@@ -847,6 +1065,38 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     this.playTone(440, now, 0.1, 0.09, 'triangle');
     this.playTone(659.25, now + 0.06, 0.16, 0.1, 'sine');
+  }
+
+  playDownshiftCrackle(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    for (let k = 0; k < 2; k++) {
+      const start = now + k * 0.055;
+      const len = Math.floor(this.ctx.sampleRate * 0.04);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 680 + k * 240;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.14, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.045);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      src.start(start);
+    }
+  }
+
+  playRaceBeep(isGo: boolean): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(isGo ? 880 : 440, now, isGo ? 0.38 : 0.16, isGo ? 0.2 : 0.14, isGo ? 'sawtooth' : 'triangle');
   }
 
   dispose(): void {

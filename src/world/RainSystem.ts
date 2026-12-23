@@ -4,11 +4,18 @@ export class RainSystem {
   readonly group = new THREE.Group();
   private readonly streakMaterial: THREE.ShaderMaterial;
   private readonly splashMaterial: THREE.ShaderMaterial;
+  private readonly streakGeo: THREE.BufferGeometry;
+  private readonly instGeo: THREE.InstancedBufferGeometry;
+  private readonly maxDropCount: number;
+  private readonly maxSplashCount: number;
 
   constructor(dropCount = 2800, splashCount = 190) {
+    this.maxDropCount = dropCount;
+    this.maxSplashCount = splashCount;
     // ================= 1. THIN MOTION-BLURRED RAIN STREAKS =================
     // Use thin camera-slanted ribbon quads (instead of chunky stick lines)
     const streakGeo = new THREE.BufferGeometry();
+    this.streakGeo = streakGeo;
     const vertsPerDrop = 6; // 2 triangles per ribbon
     const totalVerts = dropCount * vertsPerDrop;
     const positions = new Float32Array(totalVerts * 3);
@@ -124,6 +131,7 @@ export class RainSystem {
     splashGeo.rotateX(-Math.PI / 2);
 
     const instGeo = new THREE.InstancedBufferGeometry();
+    this.instGeo = instGeo;
     instGeo.index = splashGeo.index;
     instGeo.attributes.position = splashGeo.attributes.position;
     instGeo.attributes.uv = splashGeo.attributes.uv;
@@ -202,6 +210,13 @@ export class RainSystem {
     splashes.frustumCulled = false;
     this.group.add(splashes);
     splashGeo.dispose();
+  }
+
+  setDensity(scale: number): void {
+    const s = Math.max(0, Math.min(1, scale));
+    this.streakGeo.setDrawRange(0, Math.floor(this.maxDropCount * s) * 6);
+    this.instGeo.instanceCount = Math.floor(this.maxSplashCount * s);
+    this.group.visible = s > 0.01;
   }
 
   update(timeSec: number, cameraPos: THREE.Vector3): void {

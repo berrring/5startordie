@@ -159,7 +159,8 @@ export class Act1Taxi implements ActController {
       true,
       res.isBoosting,
       res.rpm,
-      spec.enginePitchScale
+      spec.enginePitchScale,
+      taxi.vehicleId
     );
 
     // Chase camera with turn lag, velocity drift swing, FOV boost, road ripple, shake

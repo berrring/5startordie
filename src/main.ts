@@ -21,8 +21,11 @@ import { Taxi } from './entities/Taxi';
 import type { VehicleId } from './entities/VehicleCatalog';
 import { PassengerSystem } from './entities/PassengerSystem';
 import { RadioPlayer } from './core/RadioPlayer';
+import { SettingsManager, type GameSettings } from './core/Settings';
 import { HUD } from './ui/HUD';
 import { FreeRoam } from './acts/FreeRoam';
+import { RaceMode, type RaceConfig, type RaceHudSnapshot } from './acts/RaceMode';
+import type { TrackId } from './world/TrackGenerator';
 import { Act1Taxi } from './acts/Act1Taxi';
 import { Act2Hitman, type Act2Snapshot } from './acts/Act2Hitman';
 import { Act3Ufo, type Act3Snapshot } from './acts/Act3Ufo';
@@ -49,12 +52,15 @@ interface DebugHook {
     radio: ReturnType<RadioPlayer['getState']>;
     taxi: { x: number; z: number; heading: number };
     passenger: ReturnType<PassengerSystem['getSnapshot']>;
+    race: RaceHudSnapshot;
+    settings: GameSettings;
     act2: Act2Snapshot;
     act3: Act3Snapshot;
     act4: Act4Snapshot;
   };
   startShift: () => void;
   startFreeRoam: () => void;
+  startRace: (trackId?: TrackId) => void;
   nextAct: () => void;
   restart: () => void;
 }
@@ -229,6 +235,7 @@ function bootstrap(): void {
   // ================= CORE SYSTEMS =================
   const gameState = new GameStateManager();
   const input = new InputManager();
+  const settings = new SettingsManager();
   const audio = new AudioEngine();
   const radio = new RadioPlayer();
   void radio.init();
@@ -243,6 +250,7 @@ function bootstrap(): void {
 
   const selectVehicle = (id: VehicleId, announce = true) => {
     const spec = taxi.setVehicle(id);
+    audio.setVehicleProfile(id);
     hud.setActiveVehicleUI(id);
     if (announce) {
       audio.unlock();
@@ -251,15 +259,28 @@ function bootstrap(): void {
     }
   };
 
+  let raceModeRef: RaceMode | null = null;
+
   const hud = new HUD(uiRoot, gameState, {
     onStartShift: () => {
       audio.unlock();
       gameState.startShift();
       if (!radio.getState().playing) radio.play();
     },
+    onStartAct: (act) => {
+      audio.unlock();
+      gameState.startAct(act);
+      if (!radio.getState().playing) radio.play();
+    },
     onStartFreeRoam: () => {
       audio.unlock();
       gameState.startFreeRoam();
+      if (!radio.getState().playing) radio.play();
+    },
+    onStartRace: (cfg: RaceConfig) => {
+      audio.unlock();
+      raceModeRef?.configure(cfg);
+      gameState.startRace();
       if (!radio.getState().playing) radio.play();
     },
     onSelectVehicle: (id) => selectVehicle(id, true),
@@ -289,7 +310,9 @@ function bootstrap(): void {
       audio.unlock();
       radio.next();
     },
-    onRadioVolume: (vol) => radio.setVolume(vol),
+    onRadioVolume: (vol) => {
+      settings.update({ musicVolume: vol });
+    },
     onRadioFiles: (files) => {
       audio.unlock();
       const added = radio.addLocalFiles(files);
@@ -307,6 +330,13 @@ function bootstrap(): void {
       if (res.ok) {
         hud.showToast(`Streaming: ${res.label}`, 'gold');
       }
+    },
+    onSettingsChange: (partial) => {
+      settings.update(partial);
+    },
+    onSettingsReset: () => {
+      settings.reset();
+      hud.showToast('Settings reset to defaults', 'info');
     },
   });
 
@@ -331,6 +361,55 @@ function bootstrap(): void {
 
   const cityChaos = new CityChaos(gameState, audio, cameraRig, particles, hud);
   scene.add(cityChaos.group);
+
+  const applySettingsToSystems = (s: GameSettings) => {
+    hud.applySettings(s);
+    audio.setVolumes(s.masterVolume, s.sfxVolume);
+    radio.setMasterVolume(s.masterVolume);
+    radio.setVolume(s.musicVolume);
+    taxi.steerSensitivity = s.steerSensitivity;
+    cameraRig.viewMode = s.defaultCamera;
+
+    if (s.graphics === 'LOW') {
+      renderer.setPixelRatio(1);
+      city.reflector.visible = false;
+      rain.setDensity(0.3);
+      bloomPass.enabled = false;
+      noirGradePass.enabled = false;
+      cityChaos.setMaxActiveTraffic(8);
+    } else if (s.graphics === 'MEDIUM') {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+      city.reflector.visible = true;
+      rain.setDensity(0.62);
+      bloomPass.enabled = true;
+      noirGradePass.enabled = true;
+      cityChaos.setMaxActiveTraffic(16);
+    } else {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      city.reflector.visible = true;
+      rain.setDensity(1.0);
+      bloomPass.enabled = true;
+      noirGradePass.enabled = true;
+      cityChaos.setMaxActiveTraffic(24);
+    }
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    bloomPass.setSize(window.innerWidth, window.innerHeight);
+  };
+  settings.onChange(applySettingsToSystems);
+
+  const raceMode = new RaceMode({
+    scene,
+    gameState,
+    input,
+    audio,
+    cameraRig,
+    particles,
+    taxi,
+    hud,
+    streetLightPool,
+  });
+  raceModeRef = raceMode;
 
   const freeRoam = new FreeRoam({
     gameState,
@@ -447,6 +526,7 @@ function bootstrap(): void {
 
   const acts = new Map<GameActState, ActController>([
     ['FREE_ROAM', freeRoam],
+    ['RACE', raceMode],
     ['ACT1_TAXI', act1],
     ['ACT2_HITMAN', act2],
     ['ACT3_UFO', act3],
@@ -463,6 +543,12 @@ function bootstrap(): void {
   });
 
   gameState.events.on('state:change', ({ to }) => {
+    const isRace = to === 'RACE';
+    city.group.visible = !isRace;
+    steam.group.visible = !isRace;
+    if (isRace) {
+      passengers.setVisible(false);
+    }
     const showChaos =
       to === 'MENU' ||
       to === 'FREE_ROAM' ||
@@ -525,6 +611,7 @@ function bootstrap(): void {
     if (isCurrentlyOnFoot()) return;
     audio.unlock();
     const spec = taxi.cycleVehicle();
+    audio.setVehicleProfile(spec.id);
     hud.setActiveVehicleUI(spec.id);
     audio.playCarSwitch();
     hud.showToast(`${spec.name} · ${spec.drivetrain}`, 'info');
@@ -556,7 +643,11 @@ function bootstrap(): void {
 
   input.onKeyPress('KeyN', () => {
     audio.unlock();
-    if (gameState.state !== 'TRANSITION' && gameState.state !== 'FREE_ROAM') {
+    if (
+      gameState.state !== 'TRANSITION' &&
+      gameState.state !== 'FREE_ROAM' &&
+      gameState.state !== 'RACE'
+    ) {
       gameState.triggerNextActTeaser();
     }
   });
@@ -596,6 +687,8 @@ function bootstrap(): void {
         heading: Math.round(taxi.heading * 1000) / 1000,
       },
       passenger: passengers.getSnapshot(taxi.root.position),
+      race: raceMode.getSnapshot(),
+      settings: settings.get(),
       act2: act2.getSnapshot(),
       act3: act3.getSnapshot(),
       act4: act4.getSnapshot(),
@@ -607,6 +700,11 @@ function bootstrap(): void {
     startFreeRoam: () => {
       audio.unlock();
       gameState.startFreeRoam();
+    },
+    startRace: (trackId?: TrackId) => {
+      audio.unlock();
+      if (trackId) raceMode.configure({ trackId });
+      gameState.startRace();
     },
     nextAct: () => {
       audio.unlock();
@@ -639,12 +737,21 @@ function bootstrap(): void {
   // ================= MAIN LOOP =================
   let lastTime = performance.now();
   let elapsed = 0;
+  let fpsFrames = 0;
+  let fpsAccum = 0;
 
   const tick = (now: number) => {
     requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsed += dt;
+    fpsFrames++;
+    fpsAccum += dt;
+    if (fpsAccum >= 0.4) {
+      hud.updateFps(fpsFrames / fpsAccum);
+      fpsFrames = 0;
+      fpsAccum = 0;
+    }
 
     if (gameState.state === 'MENU' || gameState.state === 'TRANSITION' || gameState.state === 'ENDING') {
       cameraRig.updateMenuOrbit(dt, taxi.root.position);

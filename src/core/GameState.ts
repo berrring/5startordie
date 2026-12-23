@@ -1,6 +1,7 @@
 export type GameActState =
   | 'MENU'
   | 'FREE_ROAM'
+  | 'RACE'
   | 'ACT1_TAXI'
   | 'ACT2_HITMAN'
   | 'ACT3_UFO'
@@ -179,6 +180,7 @@ export class GameStateManager {
     this._teaserTarget = teaserTarget;
     if (
       next === 'FREE_ROAM' ||
+      next === 'RACE' ||
       next === 'ACT1_TAXI' ||
       next === 'ACT2_HITMAN' ||
       next === 'ACT3_UFO' ||
@@ -203,6 +205,18 @@ export class GameStateManager {
     this.resetAct1Stats();
     this.runStartTimeMs = Date.now();
     this.setState('FREE_ROAM');
+  }
+
+  startRace(): void {
+    this.resetAct1Stats();
+    this.runStartTimeMs = Date.now();
+    this.setState('RACE');
+  }
+
+  startAct(act: 'ACT1_TAXI' | 'ACT2_HITMAN' | 'ACT3_UFO' | 'ACT4_GLITCH'): void {
+    this.resetAct1Stats();
+    this.runStartTimeMs = Date.now();
+    this.setState(act);
   }
 
   returnToMenu(): void {
@@ -234,7 +248,7 @@ export class GameStateManager {
   }
 
   triggerNextActTeaser(): void {
-    if (this._state === 'FREE_ROAM') {
+    if (this._state === 'FREE_ROAM' || this._state === 'RACE') {
       return;
     }
     if (this._activeAct === 'ACT1_TAXI' && this._state === 'ACT1_TAXI') {
@@ -258,6 +272,7 @@ export class GameStateManager {
     const nextMap: Record<GameActState, GameActState> = {
       MENU: 'ACT2_HITMAN',
       FREE_ROAM: 'FREE_ROAM',
+      RACE: 'RACE',
       ACT1_TAXI: 'ACT2_HITMAN',
       ACT2_HITMAN: 'ACT3_UFO',
       ACT3_UFO: 'ACT4_GLITCH',
@@ -275,6 +290,11 @@ export class GameStateManager {
   }
 
   restartCurrentAct(): void {
+    if (this._activeAct === 'RACE') {
+      this.events.emit('act:restart', { act: 'RACE' });
+      this.setState('RACE');
+      return;
+    }
     if (this._activeAct === 'FREE_ROAM') {
       this.events.emit('act:restart', { act: 'FREE_ROAM' });
       this.setState('FREE_ROAM');

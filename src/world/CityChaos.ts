@@ -70,6 +70,7 @@ export class CityChaos {
   private readonly props: BreakableProp[] = [];
   private readonly traffic: TrafficCar[] = [];
   private readonly pickups: PowerupPickup[] = [];
+  private maxActiveTraffic = 24;
 
   private readonly gameState: GameStateManager;
   private readonly audio: AudioEngine;
@@ -365,6 +366,18 @@ export class CityChaos {
     });
   }
 
+  setMaxActiveTraffic(count: number): void {
+    this.maxActiveTraffic = Math.max(0, Math.min(this.traffic.length, Math.round(count)));
+    for (let i = 0; i < this.traffic.length; i++) {
+      const t = this.traffic[i];
+      if (i >= this.maxActiveTraffic) {
+        t.group.visible = false;
+      } else if (!t.wrecked || t.respawnTimer > 0) {
+        t.group.visible = true;
+      }
+    }
+  }
+
   reset(): void {
     for (const p of this.props) {
       p.smashed = false;
@@ -379,8 +392,9 @@ export class CityChaos {
       p.mesh.rotation.set(0, 0, 0);
       p.mesh.visible = true;
     }
-    for (const t of this.traffic) {
-      this.resetTrafficCar(t);
+    for (let i = 0; i < this.traffic.length; i++) {
+      this.resetTrafficCar(this.traffic[i]);
+      this.traffic[i].group.visible = i < this.maxActiveTraffic;
     }
     this.pickupGroup.clear();
     this.pickups.length = 0;
@@ -505,7 +519,9 @@ export class CityChaos {
     this.updateProps(dt, tx, tz, taxi.vx, taxi.vz, tSpeed > 2.5);
 
     // Update moving NPC traffic cars (honk, brake, near-miss, ram/explode!)
-    for (const c of this.traffic) {
+    for (let ti = 0; ti < this.traffic.length; ti++) {
+      if (ti >= this.maxActiveTraffic) continue;
+      const c = this.traffic[ti];
       if (c.nearMissCooldown > 0) c.nearMissCooldown -= dt;
       if (c.hornCooldown > 0) c.hornCooldown -= dt;
 

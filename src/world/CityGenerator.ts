@@ -33,6 +33,7 @@ export interface FlickeringNeon {
 
 export interface CityData {
   group: THREE.Group;
+  reflector: THREE.Mesh;
   aabbs: BuildingAABB[];
   pickupSpots: PickupSpot[];
   streetlights: StreetlightAnchor[];
@@ -853,6 +854,16 @@ export function buildNoirCity(): CityData {
   reflector.rotation.x = -Math.PI / 2;
   reflector.position.y = 0.0;
   group.add(reflector);
+
+  // Dark matte backing right beneath reflector so LOW graphics preset never reveals sky through puddles
+  const roadBacking = new THREE.Mesh(
+    new THREE.PlaneGeometry(240, 240),
+    new THREE.MeshStandardMaterial({ color: 0x101622, roughness: 0.78, metalness: 0.12 })
+  );
+  roadBacking.rotation.x = -Math.PI / 2;
+  roadBacking.position.y = -0.02;
+  roadBacking.receiveShadow = true;
+  group.add(roadBacking);
 
   // Outer matte ground skirt beyond reflector
   const outerSkirt = new THREE.Mesh(
@@ -1883,6 +1894,7 @@ export function buildNoirCity(): CityData {
 
   return {
     group,
+    reflector,
     aabbs,
     pickupSpots,
     streetlights,

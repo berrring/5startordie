@@ -121,6 +121,8 @@ export class Taxi {
   public vehicleId: VehicleId = 'taxi';
   public gear = 1;
   public rpm = 0.2;
+  public steerSensitivity = 1.0;
+  public raceSpeedScale = 1.0;
 
   private readonly customCarVisuals = new Map<VehicleId, BuiltCarVisual>();
   private glbLoaded = false;
@@ -768,6 +770,12 @@ export class Taxi {
     return this.getSpeedMs() * 3.6;
   }
 
+  triggerExternalBoost(durationSec: number): void {
+    this.boostTimer = Math.max(this.boostTimer, durationSec);
+    this.isBoosting = true;
+    this.boostCharge = Math.min(1, this.boostCharge + 0.28);
+  }
+
   update(dt: number, input: DriveInput, aabbs: BuildingAABB[]): TaxiUpdateResult {
     this.idleTime += dt;
     const spec = getVehicleSpec(this.vehicleId);
@@ -825,6 +833,7 @@ export class Taxi {
     const highSpeedDamp = 1 / (1 + speedBefore * spec.highSpeedSteerDamp);
     const yawRate =
       (input.handbrake ? spec.steerRate * 1.32 : spec.steerRate) *
+      this.steerSensitivity *
       this.steerVisual *
       steerAuthority *
       highSpeedDamp;
@@ -838,16 +847,16 @@ export class Taxi {
     vLateral = this.vx * nCos - this.vz * nSin;
 
     // 5. Torque-curved acceleration, clean stop-before-reverse braking & drag
-    const maxForward = this.isBoosting ? spec.boostMaxForward : spec.maxForward;
+    const maxForward = (this.isBoosting ? spec.boostMaxForward : spec.maxForward) * this.raceSpeedScale;
     const maxReverse = -14.0;
-    const speedRatio = Math.min(1, Math.max(0, vForward / Math.max(1, spec.maxForward)));
+    const speedRatio = Math.min(1, Math.max(0, vForward / Math.max(1, spec.maxForward * this.raceSpeedScale)));
     const torqueCurve = 1.0 - 0.34 * speedRatio * speedRatio;
     let accel = 0;
 
     if (this.isBoosting) {
-      accel = spec.boostAccel;
+      accel = spec.boostAccel * this.raceSpeedScale;
     } else if (input.throttle > 0) {
-      accel = vForward < -0.5 ? spec.brakeForce * 1.2 : spec.accel * torqueCurve * input.throttle;
+      accel = vForward < -0.5 ? spec.brakeForce * 1.2 : spec.accel * this.raceSpeedScale * torqueCurve * input.throttle;
     } else if (input.brake > 0) {
       if (vForward > 0.6) {
         accel = -spec.brakeForce * input.brake;

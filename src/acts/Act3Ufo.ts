@@ -1583,7 +1583,7 @@ export class Act3Ufo implements ActController {
     }
 
     const spec = taxi.getVehicleSpec();
-    audio.updateVehicleAudio(res.speedKmh, Math.max(driveInput.throttle, driveInput.brake), res.driftIntensity, true, res.isBoosting, res.rpm, spec.enginePitchScale);
+    audio.updateVehicleAudio(res.speedKmh, Math.max(driveInput.throttle, driveInput.brake), res.driftIntensity, true, res.isBoosting, res.rpm, spec.enginePitchScale, taxi.vehicleId);
     cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting, taxi.vx, taxi.vz);
   }
 
