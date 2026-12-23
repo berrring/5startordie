@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DriveInput } from '../core/InputManager';
 import type { BuildingAABB } from '../world/CityGenerator';
 
-const TAXI_MODEL_URL = '/models/taxi.glb';
+const TAXI_MODEL_URL = `${import.meta.env.BASE_URL}models/taxi.glb`;
 const TARGET_TAXI_LENGTH = 4.65;
 const MAX_TAXI_WIDTH = 2.25;
 // Flip to Math.PI if the loaded GLB faces -Z instead of +Z
@@ -21,6 +21,10 @@ export interface TaxiUpdateResult {
   forwardSpeed: number;
   lateralSpeed: number;
   driftIntensity: number;
+  boostCharge: number;
+  isBoosting: boolean;
+  boostJustTriggered: boolean;
+  driftCompletedPoints: number;
   rearLeftWorld: THREE.Vector3;
   rearRightWorld: THREE.Vector3;
   collisions: TaxiCollisionInfo[];
@@ -102,6 +106,13 @@ export class Taxi {
   public forwardSpeed = 0;
   public lateralSpeed = 0;
   public driftIntensity = 0;
+  public boostCharge = 0.55;
+  public isBoosting = false;
+
+  private boostTimer = 0;
+  private driftAccum = 0;
+  private wasHandbraking = false;
+  private readonly exhaustFlames: THREE.Mesh[] = [];
 
   private steerVisual = 0;
   private rollVisual = 0;
@@ -420,6 +431,25 @@ export class Taxi {
     this.tailGlowLight.position.set(0, 0.36, -3.15);
     this.bodyPivot.add(this.tailGlowLight);
 
+    // Twin glowing exhaust turbo flame cones
+    const flameGeo = new THREE.ConeGeometry(0.18, 1.35, 10, 1, true);
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0x35e6ff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    for (const side of [-0.52, 0.52]) {
+      const f = new THREE.Mesh(flameGeo, flameMat);
+      f.rotation.x = Math.PI / 2;
+      f.position.set(side, 0.34, -2.85);
+      f.visible = false;
+      this.bodyPivot.add(f);
+      this.exhaustFlames.push(f);
+    }
+
     // 4 wheels with whitewalls & chrome hubcaps
     const buildWheel = (): THREE.Group => {
       const wGroup = new THREE.Group();
@@ -598,7 +628,7 @@ export class Taxi {
       },
       undefined,
       (err) => {
-        console.warn('Could not load /models/taxi.glb, keeping procedural taxi fallback.', err);
+        console.warn(`Could not load ${TAXI_MODEL_URL}, keeping procedural taxi fallback.`, err);
       }
     );
   }
@@ -622,6 +652,12 @@ export class Taxi {
     this.forwardSpeed = 0;
     this.lateralSpeed = 0;
     this.driftIntensity = 0;
+    this.boostCharge = 0.55;
+    this.isBoosting = false;
+    this.boostTimer = 0;
+    this.driftAccum = 0;
+    this.wasHandbraking = false;
+    for (const f of this.exhaustFlames) f.visible = false;
     this.steerVisual = 0;
     this.rollVisual = 0;
     this.pitchVisual = 0;
@@ -653,47 +689,86 @@ export class Taxi {
     let vForward = this.vx * fx + this.vz * fz;
     let vLateral = this.vx * lx + this.vz * lz;
 
-    // Longitudinal acceleration / braking / reverse
-    const maxForward = 34.0; // ~122 km/h
-    const maxReverse = -10.5;
+    // Drift-to-Boost Nitro logic
+    let boostJustTriggered = false;
+    let driftCompletedPoints = 0;
+
+    if (input.handbrake && Math.abs(vForward) > 7.0) {
+      this.driftAccum += dt;
+      this.boostCharge = Math.min(1, this.boostCharge + dt * 0.44);
+    }
+    if (!input.handbrake && this.wasHandbraking) {
+      if (this.driftAccum > 0.35) {
+        driftCompletedPoints = Math.min(450, Math.round(this.driftAccum * 180));
+        if (input.throttle > 0 && this.boostCharge >= 0.22) {
+          this.boostTimer = Math.max(this.boostTimer, 0.65);
+          this.boostCharge = Math.max(0, this.boostCharge - 0.22);
+          boostJustTriggered = true;
+        }
+      }
+      this.driftAccum = 0;
+    }
+    this.wasHandbraking = input.handbrake;
+
+    // Manual Nitro ignition with Shift
+    if (input.boost && this.boostCharge > 0.08 && !input.handbrake) {
+      if (!this.isBoosting && this.boostCharge >= 0.18) {
+        boostJustTriggered = true;
+      }
+      this.boostTimer = Math.max(this.boostTimer, 0.14);
+      this.boostCharge = Math.max(0, this.boostCharge - dt * 0.48);
+    }
+
+    if (this.boostTimer > 0) {
+      this.boostTimer = Math.max(0, this.boostTimer - dt);
+      this.isBoosting = true;
+    } else {
+      this.isBoosting = false;
+    }
+
+    // Snappy heavier-feeling arcade acceleration / braking / turbo
+    const maxForward = this.isBoosting ? 52.0 : 39.0; // ~140 km/h normal, ~187 km/h nitro!
+    const maxReverse = -12.0;
     let accel = 0;
 
-    if (input.throttle > 0) {
-      accel = vForward < 0 ? 32.0 : 22.5 * input.throttle;
+    if (this.isBoosting) {
+      accel = 56.0;
+    } else if (input.throttle > 0) {
+      accel = vForward < 0 ? 42.0 : 31.0 * input.throttle;
     } else if (input.brake > 0) {
-      accel = vForward > 0.5 ? -30.0 * input.brake : -14.5 * input.brake;
+      accel = vForward > 0.5 ? -38.0 * input.brake : -18.0 * input.brake;
     } else {
-      // Natural engine/rolling drag
-      const drag = Math.exp(-1.55 * dt);
+      const drag = Math.exp(-1.45 * dt);
       vForward *= drag;
       if (Math.abs(vForward) < 0.08) vForward = 0;
     }
 
     if (input.handbrake) {
-      const hbDecel = 14.0 * dt;
+      const hbDecel = 11.5 * dt;
       if (vForward > 0) vForward = Math.max(0, vForward - hbDecel);
       else if (vForward < 0) vForward = Math.min(0, vForward + hbDecel);
     }
 
     vForward = Math.max(maxReverse, Math.min(maxForward, vForward + accel * dt));
 
-    // Steering angular velocity
-    const steerSmooth = 1 - Math.exp(-10 * dt);
+    // Snappier steering angular velocity
+    const steerSmooth = 1 - Math.exp(-13 * dt);
     this.steerVisual += (input.steer - this.steerVisual) * steerSmooth;
 
     const speedAbs = Math.abs(vForward);
-    const steerAuthority = Math.min(1, speedAbs / 6.5) * (vForward >= -0.05 ? 1 : -1);
-    const highSpeedDamp = 1 / (1 + speedAbs * 0.014);
-    const yawRate = (input.handbrake ? 2.75 : 2.18) * this.steerVisual * steerAuthority * highSpeedDamp;
+    const steerAuthority = Math.min(1, speedAbs / 4.2) * (vForward >= -0.05 ? 1 : -1);
+    const highSpeedDamp = 1 / (1 + speedAbs * 0.011);
+    const yawRate = (input.handbrake ? 3.25 : 2.45) * this.steerVisual * steerAuthority * highSpeedDamp;
     this.heading += yawRate * dt;
 
-    // Lateral grip drop when handbraking (drift!)
-    const lateralGrip = input.handbrake ? 1.85 : 8.4;
+    // Strong lateral drift grip drop & playful tail kick-out
+    const lateralGrip = input.handbrake ? 1.55 : 9.4;
     vLateral *= Math.exp(-lateralGrip * dt);
 
-    // Extra slight tail-out kick while drifting with steering input
-    if (input.handbrake && speedAbs > 7 && Math.abs(this.steerVisual) > 0.1) {
-      vLateral -= this.steerVisual * 6.5 * dt;
+    if (input.handbrake && speedAbs > 6 && Math.abs(this.steerVisual) > 0.1) {
+      vLateral -= this.steerVisual * 9.5 * dt;
+    } else if (speedAbs > 16 && Math.abs(this.steerVisual) > 0.35) {
+      vLateral -= this.steerVisual * 3.2 * dt;
     }
 
     // Recompute basis after yaw update and convert back to world velocity
@@ -730,15 +805,32 @@ export class Taxi {
     this.frontLeftPivot.rotation.y = this.steerVisual * 0.46;
     this.frontRightPivot.rotation.y = this.steerVisual * 0.46;
 
-    // Body roll on turns (roof leans right when turning left) & pitch on accel/brake
-    const speedFactor = Math.min(1, Math.abs(this.forwardSpeed) / 16);
-    const targetRoll = this.steerVisual * speedFactor * 0.085 + (this.lateralSpeed / 16) * 0.06;
+    // Pronounced arcade body roll, nose dive on braking, squat on boost/acceleration
+    const speedFactor = Math.min(1, Math.abs(this.forwardSpeed) / 14);
+    const targetRoll = this.steerVisual * speedFactor * 0.145 + (this.lateralSpeed / 14) * 0.08;
     const isBraking = (input.brake > 0 && this.forwardSpeed > 0.5) || (input.handbrake && this.forwardSpeed > 1.5);
-    const targetPitch = isBraking ? 0.062 : input.throttle > 0 ? -0.042 * input.throttle : 0;
+    const targetPitch = this.isBoosting
+      ? -0.095
+      : isBraking
+        ? 0.095
+        : input.throttle > 0
+          ? -0.058 * input.throttle
+          : 0;
 
-    const bodyBlend = 1 - Math.exp(-9.0 * dt);
+    const bodyBlend = 1 - Math.exp(-10.5 * dt);
     this.rollVisual += (targetRoll - this.rollVisual) * bodyBlend;
     this.pitchVisual += (targetPitch - this.pitchVisual) * bodyBlend;
+
+    // Exhaust turbo flame flicker
+    for (const f of this.exhaustFlames) {
+      f.visible = this.isBoosting;
+      if (this.isBoosting) {
+        const s = 0.8 + Math.random() * 0.65;
+        f.scale.set(0.85 + Math.random() * 0.3, s, 0.85 + Math.random() * 0.3);
+        const fm = f.material as THREE.MeshBasicMaterial;
+        fm.color.setHex(Math.random() > 0.35 ? 0x35e6ff : 0xffaa22);
+      }
+    }
 
     // Subtle engine idle hum bounce
     this.bodyPivot.rotation.z = this.rollVisual;
@@ -782,6 +874,10 @@ export class Taxi {
       forwardSpeed: this.forwardSpeed,
       lateralSpeed: this.lateralSpeed,
       driftIntensity: this.driftIntensity,
+      boostCharge: this.boostCharge,
+      isBoosting: this.isBoosting,
+      boostJustTriggered,
+      driftCompletedPoints,
       rearLeftWorld: this.rearLeftWorld,
       rearRightWorld: this.rearRightWorld,
       collisions,
