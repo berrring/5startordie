@@ -1243,3 +1243,429 @@ body,
 .overdrive-badge.hidden {
   display: none;
 }
+
+/* ================= GARAGE SELECTOR, FREE ROAM & IN-CAR RADIO ================= */
+.garage-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
+}
+
+.garage-label {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--noir-muted);
+}
+
+.car-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.42rem;
+}
+
+.car-pills-row.compact {
+  justify-content: flex-start;
+  gap: 0.3rem;
+}
+
+.car-pill {
+  pointer-events: auto;
+  padding: 0.38rem 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #cfd6e6;
+  background: rgba(8, 12, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.car-pills-row.compact .car-pill {
+  padding: 0.22rem 0.48rem;
+  font-size: 0.58rem;
+}
+
+.car-pill:hover {
+  border-color: var(--car-accent, var(--noir-amber));
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.car-pill.active {
+  color: #090c14;
+  background: var(--car-accent, var(--noir-amber));
+  border-color: #ffffff;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--car-accent, #f5b942) 60%, transparent);
+}
+
+.garage-tagline {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: #d7e0f0;
+  letter-spacing: 0.06em;
+  min-height: 1.1em;
+}
+
+.title-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.85rem;
+}
+
+.freeroam-btn {
+  color: #061018;
+  background: linear-gradient(180deg, #5ef0ff 0%, #1db5e0 100%);
+  border-color: #b8f8ff;
+  box-shadow:
+    0 0 24px rgba(53, 230, 255, 0.42),
+    0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.freeroam-btn:hover {
+  box-shadow:
+    0 0 34px rgba(53, 230, 255, 0.68),
+    0 12px 28px rgba(0, 0, 0, 0.65);
+}
+
+.hud-top-left.hidden,
+.hud-freeroam-panel.hidden,
+.radio-widget.hidden {
+  display: none;
+}
+
+.hud-freeroam-panel {
+  position: absolute;
+  top: 20px;
+  left: 22px;
+  padding: 0.8rem 1rem;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-left: 3px solid var(--noir-cyan);
+  pointer-events: auto;
+}
+
+.fr-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.fr-car-name {
+  font-family: var(--font-display);
+  font-size: 1.16rem;
+  font-weight: 700;
+  color: #fff6df;
+}
+
+.fr-drivetrain {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--noir-cyan);
+}
+
+.fr-menu-btn {
+  padding: 0.24rem 0.58rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #d6dce9;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+}
+
+.fr-menu-btn:hover {
+  border-color: var(--noir-amber);
+  color: var(--noir-amber);
+}
+
+.fr-stats-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  color: var(--noir-muted);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 0.36rem;
+}
+
+.fr-stats-row strong {
+  color: #fff6df;
+}
+
+.speed-header-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+}
+
+.vehicle-tag {
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  color: #c7d4ea;
+  text-transform: uppercase;
+}
+
+.gear-badge {
+  padding: 0.08rem 0.36rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #0b0d14;
+  background: var(--noir-amber);
+  border-radius: 2px;
+}
+
+.rpm-bar-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.rpm-bar-fill {
+  height: 100%;
+  width: 20%;
+  background: linear-gradient(90deg, #4de3ff, #f5b942);
+  transition: width 0.05s linear;
+}
+
+.rpm-bar-fill.redline {
+  background: linear-gradient(90deg, #ff7b00, #ff2233);
+  box-shadow: 0 0 10px rgba(255, 34, 51, 0.85);
+}
+
+/* In-Car Radio Widget */
+.radio-widget {
+  position: absolute;
+  bottom: 58px;
+  left: 22px;
+  width: 292px;
+  padding: 0.58rem 0.72rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  border-left: 3px solid var(--noir-magenta);
+  pointer-events: auto;
+}
+
+.radio-top {
+  display: flex;
+  align-items: center;
+  gap: 0.58rem;
+}
+
+.radio-eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+  width: 18px;
+  flex-shrink: 0;
+}
+
+.radio-eq span {
+  display: block;
+  width: 3px;
+  height: 4px;
+  background: var(--noir-magenta);
+  border-radius: 1px;
+}
+
+.radio-eq.playing span:nth-child(1) { animation: eqBounce 0.6s ease-in-out infinite; }
+.radio-eq.playing span:nth-child(2) { animation: eqBounce 0.48s ease-in-out infinite 0.15s; }
+.radio-eq.playing span:nth-child(3) { animation: eqBounce 0.72s ease-in-out infinite 0.08s; }
+.radio-eq.playing span:nth-child(4) { animation: eqBounce 0.55s ease-in-out infinite 0.22s; }
+
+@keyframes eqBounce {
+  0%, 100% { height: 4px; }
+  50% { height: 17px; }
+}
+
+.radio-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.radio-title {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #fff6df;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.radio-sub {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  color: var(--noir-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.radio-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.radio-btn {
+  padding: 0.18rem 0.4rem;
+  font-size: 0.62rem;
+  color: #e6ecf8;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+}
+
+.radio-btn.play {
+  min-width: 28px;
+  color: #0b0d14;
+  background: var(--noir-magenta);
+  border-color: #ff99cc;
+}
+
+.radio-btn:hover {
+  filter: brightness(1.15);
+}
+
+.radio-vol {
+  flex: 1;
+  min-width: 48px;
+  accent-color: #35e6ff;
+  cursor: pointer;
+}
+
+.radio-add-btn {
+  padding: 0.18rem 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #061018;
+  background: #35e6ff;
+  border: none;
+  cursor: pointer;
+}
+
+.radio-add-btn:hover {
+  filter: brightness(1.12);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.radio-widget.fps-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.radio-modes {
+  display: flex;
+  gap: 0.28rem;
+}
+
+.radio-mode-pill {
+  flex: 1;
+  padding: 0.16rem 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #aeb8cc;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+
+.radio-mode-pill.active {
+  color: #0b0d14;
+  background: var(--noir-cyan);
+  border-color: #a8f4ff;
+}
+
+.radio-mode-pill.yt.active {
+  color: #ffffff;
+  background: #e02020;
+  border-color: #ff7a7a;
+}
+
+.radio-yt-frame {
+  width: 100%;
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  border-radius: 2px;
+  transition: height 0.2s ease, opacity 0.2s ease;
+}
+
+.radio-yt-frame.open {
+  height: 118px;
+  opacity: 1;
+  pointer-events: auto;
+  border: 1px solid rgba(255, 80, 80, 0.35);
+}
+
+.radio-yt-bar {
+  display: flex;
+  gap: 0.26rem;
+}
+
+.radio-yt-bar.hidden {
+  display: none;
+}
+
+.radio-yt-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: #f3efe6;
+  background: rgba(5, 8, 16, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  outline: none;
+}
+
+.radio-yt-input:focus {
+  border-color: #ff4f6d;
+}
+
+.radio-yt-go {
+  padding: 0.2rem 0.48rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: #e02020;
+  border: 1px solid #ff7a7a;
+  cursor: pointer;
+}
+
+.radio-yt-go:hover {
+  filter: brightness(1.12);
+}

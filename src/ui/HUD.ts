@@ -3,16 +3,34 @@ import type { PassengerSnapshot } from '../entities/PassengerSystem';
 import type { Act2Snapshot } from '../acts/Act2Hitman';
 import type { Act3Snapshot } from '../acts/Act3Ufo';
 import type { Act4Snapshot } from '../acts/Act4Glitch';
+import { VEHICLE_LIST, type VehicleId, type VehicleSpec } from '../entities/VehicleCatalog';
+import type { RadioMode, RadioState } from '../core/RadioPlayer';
 
 export interface HudTelemetry {
   speedKmh: number;
   driftIntensity: number;
   boostCharge: number;
   isBoosting: boolean;
+  gear?: number;
+  rpm?: number;
+  vehicleName?: string;
+  maxDisplayKmh?: number;
   taxiHeading: number;
   taxiX: number;
   taxiZ: number;
   passenger: PassengerSnapshot;
+}
+
+export interface FreeRoamTelemetry {
+  speedKmh: number;
+  maxSpeedKmh: number;
+  driftIntensity: number;
+  boostCharge: number;
+  isBoosting: boolean;
+  gear: number;
+  rpm: number;
+  vehicle: VehicleSpec;
+  cameraModeLabel: string;
 }
 
 export class HUD {
@@ -59,15 +77,37 @@ export class HUD {
   private readonly speedPanelEl: HTMLElement;
   private readonly speedNumEl: HTMLElement;
   private readonly speedFillEl: HTMLElement;
+  private readonly vehicleTagEl: HTMLElement;
+  private readonly gearBadgeEl: HTMLElement;
+  private readonly rpmFillEl: HTMLElement;
   private readonly nitroFillEl: HTMLElement;
   private readonly nitroLabelEl: HTMLElement;
   private readonly driftBadgeEl: HTMLElement;
+  private readonly storyTopLeftEl: HTMLElement;
+  private readonly freeRoamPanelEl: HTMLElement;
+  private readonly frCarNameEl: HTMLElement;
+  private readonly frDrivetrainEl: HTMLElement;
+  private readonly frTopSpeedEl: HTMLElement;
+  private readonly frCamLabelEl: HTMLElement;
+  private readonly radioWidgetEl: HTMLElement;
+  private readonly radioTitleEl: HTMLElement;
+  private readonly radioSubtitleEl: HTMLElement;
+  private readonly radioPlayBtnEl: HTMLElement;
+  private readonly radioEqEl: HTMLElement;
+  private readonly radioVolInputEl: HTMLInputElement;
+  private readonly radioFileInputEl: HTMLInputElement;
+  private readonly radioYtMountEl: HTMLElement;
+  private readonly radioYtBarEl: HTMLElement;
+  private readonly radioYtInputEl: HTMLInputElement;
+  private readonly radioModeEls: HTMLElement[] = [];
   private readonly comboBadgeEl: HTMLElement;
   private readonly comboMultEl: HTMLElement;
   private readonly comboFillEl: HTMLElement;
   private readonly popupStackEl: HTMLElement;
   private readonly overdriveBadgeEl: HTMLElement;
   private readonly controlsHintEl: HTMLElement;
+  private readonly titleTaglineEl: HTMLElement;
+  private readonly carPillEls: HTMLElement[] = [];
 
   private readonly crosshairEl: HTMLElement;
   private readonly hitmarkerEl: HTMLElement;
@@ -103,13 +143,27 @@ export class HUD {
     gameState: GameStateManager,
     callbacks: {
       onStartShift: () => void;
+      onStartFreeRoam: () => void;
+      onSelectVehicle: (id: VehicleId) => void;
       onReplayAct: () => void;
       onReturnToMenu: () => void;
       onAcceptCookies: () => void;
+      onRadioToggle: () => void;
+      onRadioPrev: () => void;
+      onRadioNext: () => void;
+      onRadioVolume: (vol: number) => void;
+      onRadioFiles: (files: FileList) => void;
+      onRadioMode: (mode: RadioMode) => void;
+      onRadioYouTubeUrl: (url: string) => void;
     }
   ) {
     this.root = root;
     this.gameState = gameState;
+
+    const carPillsHtml = VEHICLE_LIST.map(
+      (v, idx) =>
+        `<button type="button" class="car-pill${idx === 0 ? ' active' : ''}" data-car-id="${v.id}" style="--car-accent:${v.accentHex}">${v.shortName}</button>`
+    ).join('');
 
     this.root.innerHTML = `
       <div class="vignette"></div>
@@ -126,14 +180,23 @@ export class HUD {
           <p class="title-subtitle">
             Rain-soaked streets. Five stars on the dash. Three late-night fares who know more about this city than you do.
           </p>
-          <button type="button" class="noir-btn" data-action="start">Start Shift</button>
+          <div class="garage-picker">
+            <div class="garage-label">Select Vehicle</div>
+            <div class="car-pills-row">${carPillsHtml}</div>
+            <div class="garage-tagline" data-el="titleTagline">${VEHICLE_LIST[0].tagline}</div>
+          </div>
+          <div class="title-cta-row">
+            <button type="button" class="noir-btn" data-action="start">Start Shift</button>
+            <button type="button" class="noir-btn freeroam-btn" data-action="freeroam">Free Roam</button>
+          </div>
           <div class="title-controls">
-            <span><kbd class="kbd">WASD</kbd> / Arrows Drive</span>
-            <span><kbd class="kbd">SPACE</kbd> Drift &bull; Charge Nitro</span>
-            <span><kbd class="kbd">SHIFT</kbd> Turbo Boost</span>
+            <span><kbd class="kbd">WASD</kbd> Drive</span>
+            <span><kbd class="kbd">SPACE</kbd> Drift</span>
+            <span><kbd class="kbd">SHIFT</kbd> Nitro</span>
+            <span><kbd class="kbd">V</kbd> Car</span>
+            <span><kbd class="kbd">C</kbd> Cam</span>
+            <span><kbd class="kbd">[ ]</kbd> Radio</span>
             <span><kbd class="kbd">M</kbd> Mute</span>
-            <span><kbd class="kbd">N</kbd> Next Act</span>
-            <span><kbd class="kbd">R</kbd> Restart</span>
           </div>
         </div>
       </section>
@@ -150,7 +213,7 @@ export class HUD {
           <div class="hitmarker" data-el="hitmarker"></div>
         </div>
 
-        <div class="hud-panel hud-top-left">
+        <div class="hud-panel hud-top-left" data-el="storyTopLeft">
           <div class="rating-row">
             <div class="stars" data-el="stars">
               <span class="star filled">&#9733;</span>
@@ -230,7 +293,59 @@ export class HUD {
           WASD Drive &bull; SPACE Drift &bull; M Mute &bull; N Next Act &bull; R Restart
         </div>
 
+        <div class="hud-panel hud-freeroam-panel hidden" data-el="freeRoamPanel">
+          <div class="fr-header">
+            <div>
+              <div class="fr-car-name" data-el="frCarName">Yellow Cab</div>
+              <div class="fr-drivetrain" data-el="frDrivetrain">RWD</div>
+            </div>
+            <button type="button" class="fr-menu-btn" data-action="frMenu">MENU</button>
+          </div>
+          <div class="fr-stats-row">
+            <span>TOP SPEED <strong data-el="frTopSpeed">0 KM/H</strong></span>
+            <span>CAM <strong data-el="frCamLabel">CLOSE CHASE</strong></span>
+          </div>
+          <div class="car-pills-row compact">${carPillsHtml}</div>
+        </div>
+
+        <div class="hud-panel radio-widget" data-el="radioWidget">
+          <div class="radio-modes">
+            <button type="button" class="radio-mode-pill active" data-radio-mode="fm">FM</button>
+            <button type="button" class="radio-mode-pill" data-radio-mode="local">LOCAL</button>
+            <button type="button" class="radio-mode-pill yt" data-radio-mode="yt">YT</button>
+          </div>
+          <div class="radio-yt-frame" data-el="radioYtMount"></div>
+          <div class="radio-yt-bar hidden" data-el="radioYtBar">
+            <input type="text" class="radio-yt-input" data-el="radioYtInput" placeholder="Paste YouTube video / playlist URL..." />
+            <button type="button" class="radio-yt-go" data-action="radioYtLoad">GO</button>
+          </div>
+          <div class="radio-top">
+            <div class="radio-eq" data-el="radioEq">
+              <span></span><span></span><span></span><span></span>
+            </div>
+            <div class="radio-meta">
+              <div class="radio-title" data-el="radioTitle">94.5 NIGHT PHONK FM</div>
+              <div class="radio-sub" data-el="radioSubtitle">Built-in Drift Synth · 128 BPM</div>
+            </div>
+          </div>
+          <div class="radio-controls">
+            <button type="button" class="radio-btn" data-action="radioPrev" title="Previous [">&#9664;</button>
+            <button type="button" class="radio-btn play" data-action="radioToggle" data-el="radioPlayBtn" title="Play/Pause [P]">&#9654;</button>
+            <button type="button" class="radio-btn" data-action="radioNext" title="Next ]">&#9654;&#9654;</button>
+            <input type="range" min="0" max="100" value="52" class="radio-vol" data-el="radioVol" title="Radio Volume" />
+            <button type="button" class="radio-add-btn" data-action="radioAdd" title="Add local MP3/WAV/OGG files">+ MP3</button>
+            <input type="file" accept="audio/*" multiple class="hidden-file-input" data-el="radioFileInput" />
+          </div>
+        </div>
+
         <div class="hud-panel hud-bottom-right" data-el="speedPanel">
+          <div class="speed-header-row">
+            <span class="vehicle-tag" data-el="vehicleTag">YELLOW CAB</span>
+            <span class="gear-badge" data-el="gearBadge">G1</span>
+          </div>
+          <div class="rpm-bar-track">
+            <div class="rpm-bar-fill" data-el="rpmFill"></div>
+          </div>
           <div class="drift-badge" data-el="drift">DRIFT</div>
           <div class="speed-line">
             <span class="speed-num" data-el="speedNum">0</span>
@@ -375,15 +490,37 @@ export class HUD {
     this.speedPanelEl = this.q('[data-el="speedPanel"]');
     this.speedNumEl = this.q('[data-el="speedNum"]');
     this.speedFillEl = this.q('[data-el="speedFill"]');
+    this.vehicleTagEl = this.q('[data-el="vehicleTag"]');
+    this.gearBadgeEl = this.q('[data-el="gearBadge"]');
+    this.rpmFillEl = this.q('[data-el="rpmFill"]');
     this.nitroFillEl = this.q('[data-el="nitroFill"]');
     this.nitroLabelEl = this.q('[data-el="nitroLabel"]');
     this.driftBadgeEl = this.q('[data-el="drift"]');
+    this.storyTopLeftEl = this.q('[data-el="storyTopLeft"]');
+    this.freeRoamPanelEl = this.q('[data-el="freeRoamPanel"]');
+    this.frCarNameEl = this.q('[data-el="frCarName"]');
+    this.frDrivetrainEl = this.q('[data-el="frDrivetrain"]');
+    this.frTopSpeedEl = this.q('[data-el="frTopSpeed"]');
+    this.frCamLabelEl = this.q('[data-el="frCamLabel"]');
+    this.radioWidgetEl = this.q('[data-el="radioWidget"]');
+    this.radioTitleEl = this.q('[data-el="radioTitle"]');
+    this.radioSubtitleEl = this.q('[data-el="radioSubtitle"]');
+    this.radioPlayBtnEl = this.q('[data-el="radioPlayBtn"]');
+    this.radioEqEl = this.q('[data-el="radioEq"]');
+    this.radioVolInputEl = this.q('[data-el="radioVol"]') as HTMLInputElement;
+    this.radioFileInputEl = this.q('[data-el="radioFileInput"]') as HTMLInputElement;
+    this.radioYtMountEl = this.q('[data-el="radioYtMount"]');
+    this.radioYtBarEl = this.q('[data-el="radioYtBar"]');
+    this.radioYtInputEl = this.q('[data-el="radioYtInput"]') as HTMLInputElement;
+    this.radioModeEls = Array.from(this.root.querySelectorAll('.radio-mode-pill'));
     this.comboBadgeEl = this.q('[data-el="comboBadge"]');
     this.comboMultEl = this.q('[data-el="comboMult"]');
     this.comboFillEl = this.q('[data-el="comboFill"]');
     this.popupStackEl = this.q('[data-el="popupStack"]');
     this.overdriveBadgeEl = this.q('[data-el="overdriveBadge"]');
     this.controlsHintEl = this.q('[data-el="controlsHint"]');
+    this.titleTaglineEl = this.q('[data-el="titleTagline"]');
+    this.carPillEls = Array.from(this.root.querySelectorAll('.car-pill'));
 
     this.crosshairEl = this.q('[data-el="crosshair"]');
     this.hitmarkerEl = this.q('[data-el="hitmarker"]');
@@ -409,6 +546,8 @@ export class HUD {
     this.summaryWeirdEl = this.q('[data-el="summaryWeird"]');
 
     this.q('[data-action="start"]').addEventListener('click', callbacks.onStartShift);
+    this.q('[data-action="freeroam"]').addEventListener('click', callbacks.onStartFreeRoam);
+    this.q('[data-action="frMenu"]').addEventListener('click', callbacks.onReturnToMenu);
     this.replayBtnEl.addEventListener('click', callbacks.onReplayAct);
     this.q('[data-action="retry"]').addEventListener('click', callbacks.onReplayAct);
     this.q('[data-action="replayEnding"]').addEventListener('click', callbacks.onReplayAct);
@@ -416,6 +555,51 @@ export class HUD {
     this.q('[data-action="acceptCookies"]').addEventListener('click', () => {
       callbacks.onAcceptCookies();
       this.cycleCookieCopy();
+    });
+
+    for (const pill of this.carPillEls) {
+      pill.addEventListener('click', () => {
+        const id = pill.getAttribute('data-car-id') as VehicleId | null;
+        if (id) callbacks.onSelectVehicle(id);
+      });
+    }
+
+    this.q('[data-action="radioPrev"]').addEventListener('click', callbacks.onRadioPrev);
+    this.q('[data-action="radioToggle"]').addEventListener('click', callbacks.onRadioToggle);
+    this.q('[data-action="radioNext"]').addEventListener('click', callbacks.onRadioNext);
+    this.radioVolInputEl.addEventListener('input', () => {
+      callbacks.onRadioVolume(Number(this.radioVolInputEl.value) / 100);
+    });
+    this.q('[data-action="radioAdd"]').addEventListener('click', () => {
+      this.radioFileInputEl.click();
+    });
+    this.radioFileInputEl.addEventListener('change', () => {
+      if (this.radioFileInputEl.files && this.radioFileInputEl.files.length > 0) {
+        callbacks.onRadioFiles(this.radioFileInputEl.files);
+        this.radioFileInputEl.value = '';
+      }
+    });
+    for (const btn of this.radioModeEls) {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-radio-mode') as RadioMode | null;
+        if (mode) callbacks.onRadioMode(mode);
+      });
+    }
+    const submitYt = () => {
+      const val = this.radioYtInputEl.value.trim();
+      if (!val) return;
+      callbacks.onRadioYouTubeUrl(val);
+      this.radioYtInputEl.value = '';
+      this.radioYtInputEl.blur();
+    };
+    this.q('[data-action="radioYtLoad"]').addEventListener('click', submitYt);
+    this.radioYtInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitYt();
+      } else if (e.key === 'Escape') {
+        this.radioYtInputEl.blur();
+      }
     });
 
     this.bindEvents();
@@ -527,14 +711,68 @@ export class HUD {
     this.dialogueBoxEl.classList.remove('visible');
   }
 
+  setActiveVehicleUI(id: VehicleId): void {
+    const spec = VEHICLE_LIST.find((v) => v.id === id) ?? VEHICLE_LIST[0];
+    this.titleTaglineEl.textContent = spec.tagline;
+    this.vehicleTagEl.textContent = spec.shortName;
+    this.frCarNameEl.textContent = spec.name;
+    this.frDrivetrainEl.textContent = spec.drivetrain;
+    for (const pill of this.carPillEls) {
+      pill.classList.toggle('active', pill.getAttribute('data-car-id') === id);
+    }
+  }
+
+  getYouTubeMountElement(): HTMLElement {
+    return this.radioYtMountEl;
+  }
+
+  updateRadioState(s: RadioState): void {
+    this.radioTitleEl.textContent = s.title;
+    this.radioSubtitleEl.textContent = s.subtitle;
+    this.radioPlayBtnEl.innerHTML = s.playing ? '&#10074;&#10074;' : '&#9654;';
+    this.radioEqEl.classList.toggle('playing', s.playing && !s.muted);
+    this.radioVolInputEl.value = String(Math.round(s.volume * 100));
+    this.radioYtBarEl.classList.toggle('hidden', s.mode !== 'yt');
+    this.radioYtMountEl.classList.toggle('open', s.mode === 'yt' && s.ytActive);
+    for (const btn of this.radioModeEls) {
+      btn.classList.toggle('active', btn.getAttribute('data-radio-mode') === s.mode);
+    }
+  }
+
+  private updateGearRpm(gear: number, rpm: number, vehicleName?: string): void {
+    this.gearBadgeEl.textContent = `G${gear}`;
+    const pct = Math.max(8, Math.min(100, rpm * 100));
+    this.rpmFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.rpmFillEl.classList.toggle('redline', rpm > 0.84);
+    if (vehicleName) this.vehicleTagEl.textContent = vehicleName;
+  }
+
+  updateFreeRoam(t: FreeRoamTelemetry): void {
+    this.updateComboDisplay();
+    this.speedNumEl.textContent = String(Math.round(t.speedKmh));
+    this.speedFillEl.style.width = `${Math.min(100, (t.speedKmh / t.vehicle.maxDisplayKmh) * 100)}%`;
+    this.driftBadgeEl.classList.toggle('active', t.driftIntensity > 0.24);
+    this.updateNitroBar(t.boostCharge, t.isBoosting);
+    this.updateGearRpm(t.gear, t.rpm, t.vehicle.shortName);
+    this.frTopSpeedEl.textContent = `${Math.round(t.maxSpeedKmh)} KM/H`;
+    this.frCamLabelEl.textContent = t.cameraModeLabel;
+  }
+
   syncScreens(state: GameActState, teaserTarget?: GameActState): void {
     this.titleScreen.classList.toggle('hidden', state !== 'MENU');
     const inGame =
+      state === 'FREE_ROAM' ||
       state === 'ACT1_TAXI' ||
       state === 'ACT2_HITMAN' ||
       state === 'ACT3_UFO' ||
       state === 'ACT4_GLITCH';
     this.hudLayer.classList.toggle('hidden', !inGame);
+
+    const isFreeRoam = state === 'FREE_ROAM';
+    this.freeRoamPanelEl.classList.toggle('hidden', !isFreeRoam);
+    this.storyTopLeftEl.classList.toggle('hidden', isFreeRoam);
+    this.radioWidgetEl.classList.toggle('hidden', !inGame);
+    this.radioWidgetEl.classList.remove('fps-hidden');
 
     const showTeaser = state === 'TRANSITION';
     this.teaserScreen.classList.toggle('hidden', !showTeaser);
@@ -563,10 +801,22 @@ export class HUD {
       this.endingRatingEl.textContent = '5.00 \u2605 / 0.00 \u2605';
     }
 
-    if (state === 'ACT1_TAXI') {
+    if (isFreeRoam) {
+      this.actPillEl.textContent = 'FREE ROAM \u2022 MIDNIGHT CRUISE';
+      this.controlsHintEl.innerHTML =
+        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; V Car &bull; C Cam &bull; [ ] Radio &bull; M Mute';
+      this.crosshairEl.classList.add('hidden');
+      this.combatPanelEl.classList.add('hidden');
+      this.speedPanelEl.classList.remove('hidden');
+      this.compassCardEl.classList.add('hidden');
+      this.timerPillEl.classList.add('hidden');
+      this.slowdownPillEl.classList.remove('visible');
+      this.contextPromptEl.classList.remove('visible');
+      this.ratingTagEl.classList.add('hidden');
+    } else if (state === 'ACT1_TAXI') {
       this.actPillEl.textContent = 'ACT I \u2022 NOIR TAXI';
       this.controlsHintEl.innerHTML =
-        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; M Mute &bull; N Next Act &bull; R Restart';
+        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; V Car &bull; C Cam &bull; [ ] Radio &bull; N Next Act';
       this.crosshairEl.classList.add('hidden');
       this.combatPanelEl.classList.add('hidden');
       this.speedPanelEl.classList.remove('hidden');
@@ -700,6 +950,7 @@ export class HUD {
     this.crosshairEl.classList.toggle('hidden', !onFoot);
     this.combatPanelEl.classList.toggle('hidden', !onFoot);
     this.speedPanelEl.classList.toggle('hidden', onFoot);
+    this.radioWidgetEl.classList.toggle('fps-hidden', onFoot);
     this.compassCardEl.classList.toggle('hidden', isCore || onFoot);
 
     this.bossBarEl.classList.toggle('hidden', !isCore);
@@ -768,6 +1019,7 @@ export class HUD {
     this.crosshairEl.classList.toggle('hidden', !onFoot);
     this.combatPanelEl.classList.toggle('hidden', !onFoot);
     this.speedPanelEl.classList.toggle('hidden', onFoot);
+    this.radioWidgetEl.classList.toggle('fps-hidden', onFoot);
     this.compassCardEl.classList.toggle('hidden', isBoss || onFoot);
     this.overdriveBadgeEl.classList.toggle('hidden', s.overdriveRemaining <= 0);
 
@@ -836,6 +1088,7 @@ export class HUD {
     this.crosshairEl.classList.toggle('hidden', !onFoot);
     this.combatPanelEl.classList.toggle('hidden', !onFoot);
     this.speedPanelEl.classList.toggle('hidden', onFoot);
+    this.radioWidgetEl.classList.toggle('fps-hidden', onFoot);
     this.compassCardEl.classList.toggle('hidden', onFoot && !s.contractCleared);
     this.overdriveBadgeEl.classList.toggle('hidden', s.overdriveRemaining <= 0);
 
@@ -894,10 +1147,14 @@ export class HUD {
     this.updateComboDisplay();
 
     const kmh = Math.round(t.speedKmh);
+    const maxKmh = t.maxDisplayKmh ?? 175;
     this.speedNumEl.textContent = String(kmh);
-    this.speedFillEl.style.width = `${Math.min(100, (t.speedKmh / 160) * 100)}%`;
+    this.speedFillEl.style.width = `${Math.min(100, (t.speedKmh / maxKmh) * 100)}%`;
     this.driftBadgeEl.classList.toggle('active', t.driftIntensity > 0.24);
     this.updateNitroBar(t.boostCharge, t.isBoosting);
+    if (t.gear !== undefined && t.rpm !== undefined) {
+      this.updateGearRpm(t.gear, t.rpm, t.vehicleName);
+    }
 
     const p = t.passenger;
     const fareNum = Math.min(p.fareIndex + 1, p.totalFares);

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "sync:music": "node scripts/sync-music.mjs",
+    "fill:yt": "node scripts/fill-youtube-ids.mjs"
   },
   "dependencies": {
     "three": "^0.172.0"

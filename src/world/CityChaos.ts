@@ -26,6 +26,7 @@ interface BreakableProp {
 
 interface TrafficCar {
   group: THREE.Group;
+  brakeMat: THREE.MeshStandardMaterial;
   axis: 'X' | 'Z';
   dir: 1 | -1;
   laneCoord: number;
@@ -212,55 +213,122 @@ export class CityChaos {
   }
 
   private populateTrafficCars(): void {
-    const colors = [0x8b2635, 0x2a5470, 0x3b6e52, 0x6b5b3e, 0x4c3f6e, 0x7c3f26];
-    const bodyGeo = new THREE.BoxGeometry(1.9, 0.72, 4.15);
-    const cabGeo = new THREE.BoxGeometry(1.6, 0.56, 2.0);
+    const colors = [
+      0x8b2635, 0x2a5470, 0x3b6e52, 0x6b5b3e, 0x4c3f6e, 0x7c3f26,
+      0x1e293b, 0x991b1b, 0x0f766e, 0x374151, 0xb45309, 0x1d4ed8,
+      0x6d28d9, 0xbe123c, 0x475569, 0xcbd5e1,
+    ];
     const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.25, 10);
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.85 });
     const headMat = new THREE.MeshBasicMaterial({ color: 0xfff0c2 });
-    const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2e38 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0c1424, roughness: 0.14, metalness: 0.82 });
 
-    // Place 8 moving NPC cars on straight right-hand lanes across the city
-    const defs: Array<{ axis: 'X' | 'Z'; dir: 1 | -1; lane: number; pos: number; speed: number }> = [
-      { axis: 'Z', dir: 1, lane: -3.6, pos: -52, speed: 12.5 },
-      { axis: 'Z', dir: -1, lane: 3.6, pos: 64, speed: 11.8 },
-      { axis: 'X', dir: 1, lane: 3.6, pos: -60, speed: 12.2 },
-      { axis: 'X', dir: -1, lane: -3.6, pos: 66, speed: 13.0 },
-      { axis: 'Z', dir: 1, lane: 44.4, pos: -40, speed: 11.2 },
-      { axis: 'Z', dir: -1, lane: -44.4, pos: 48, speed: 12.0 },
-      { axis: 'X', dir: 1, lane: -44.4, pos: -36, speed: 11.5 },
-      { axis: 'X', dir: -1, lane: 44.4, pos: 52, speed: 12.8 },
+    type CarStyle = 'sedan' | 'coupe' | 'suv' | 'van' | 'exotic';
+    const styles: CarStyle[] = ['sedan', 'coupe', 'suv', 'van', 'exotic'];
+
+    // 24 varied NPC traffic vehicles distributed across all 5 vertical & 5 horizontal avenues
+    const defs: Array<{ axis: 'X' | 'Z'; dir: 1 | -1; lane: number; pos: number; speed: number; style: CarStyle }> = [
+      // Central Avenue Z (0)
+      { axis: 'Z', dir: 1, lane: -3.6, pos: -58, speed: 12.8, style: 'coupe' },
+      { axis: 'Z', dir: 1, lane: -3.6, pos: 34, speed: 12.0, style: 'sedan' },
+      { axis: 'Z', dir: -1, lane: 3.6, pos: 66, speed: 11.6, style: 'suv' },
+      { axis: 'Z', dir: -1, lane: 3.6, pos: -32, speed: 12.4, style: 'exotic' },
+      // Central Street X (0)
+      { axis: 'X', dir: 1, lane: 3.6, pos: -64, speed: 12.2, style: 'suv' },
+      { axis: 'X', dir: 1, lane: 3.6, pos: 28, speed: 11.5, style: 'van' },
+      { axis: 'X', dir: -1, lane: -3.6, pos: 68, speed: 13.0, style: 'coupe' },
+      { axis: 'X', dir: -1, lane: -3.6, pos: -34, speed: 12.5, style: 'sedan' },
+      // West / East Inner Avenues Z (±48)
+      { axis: 'Z', dir: 1, lane: 44.4, pos: -56, speed: 12.0, style: 'exotic' },
+      { axis: 'Z', dir: 1, lane: 44.4, pos: 18, speed: 11.2, style: 'sedan' },
+      { axis: 'Z', dir: -1, lane: 51.6, pos: 54, speed: 12.6, style: 'coupe' },
+      { axis: 'Z', dir: -1, lane: -44.4, pos: 50, speed: 12.2, style: 'van' },
+      { axis: 'Z', dir: -1, lane: -44.4, pos: -26, speed: 11.8, style: 'suv' },
+      { axis: 'Z', dir: 1, lane: -51.6, pos: -42, speed: 13.1, style: 'coupe' },
+      // North / South Inner Streets X (±48)
+      { axis: 'X', dir: 1, lane: -44.4, pos: -44, speed: 11.6, style: 'sedan' },
+      { axis: 'X', dir: 1, lane: -44.4, pos: 38, speed: 12.8, style: 'exotic' },
+      { axis: 'X', dir: -1, lane: -51.6, pos: 62, speed: 11.2, style: 'suv' },
+      { axis: 'X', dir: -1, lane: 44.4, pos: 58, speed: 12.5, style: 'sedan' },
+      { axis: 'X', dir: -1, lane: 44.4, pos: -18, speed: 11.8, style: 'van' },
+      { axis: 'X', dir: 1, lane: 51.6, pos: -60, speed: 13.2, style: 'coupe' },
+      // Outer Perimeter Roads (±96)
+      { axis: 'Z', dir: 1, lane: 92.4, pos: -30, speed: 13.5, style: 'exotic' },
+      { axis: 'Z', dir: -1, lane: -92.4, pos: 28, speed: 12.4, style: 'suv' },
+      { axis: 'X', dir: 1, lane: 92.4, pos: -28, speed: 11.8, style: 'van' },
+      { axis: 'X', dir: -1, lane: -92.4, pos: 32, speed: 13.0, style: 'coupe' },
     ];
 
     defs.forEach((d, i) => {
       const group = new THREE.Group();
-      const bodyMat = new THREE.MeshStandardMaterial({
+      const style = d.style ?? styles[i % styles.length];
+      const bodyMat = new THREE.MeshPhysicalMaterial({
         color: colors[i % colors.length],
-        roughness: 0.36,
-        metalness: 0.42,
+        roughness: style === 'van' ? 0.52 : 0.28,
+        metalness: style === 'van' ? 0.2 : 0.52,
+        clearcoat: style === 'van' ? 0.25 : 0.9,
+        clearcoatRoughness: 0.16,
       });
-      const body = new THREE.Mesh(bodyGeo, bodyMat);
-      body.position.y = 0.68;
+      const brakeMat = new THREE.MeshStandardMaterial({
+        color: 0xff2233,
+        emissive: new THREE.Color(0xff1424),
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      });
+
+      const bodyH = style === 'coupe' || style === 'exotic' ? 0.56 : style === 'van' ? 1.48 : style === 'suv' ? 0.82 : 0.7;
+      const bodyL = style === 'van' ? 4.85 : style === 'suv' ? 4.45 : style === 'exotic' ? 4.4 : 4.18;
+      const bodyW = style === 'exotic' ? 2.02 : style === 'van' ? 2.0 : 1.9;
+      const bodyY = style === 'van' ? 1.02 : style === 'exotic' || style === 'coupe' ? 0.56 : 0.68;
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyL), bodyMat);
+      body.position.y = bodyY;
       body.castShadow = true;
       group.add(body);
 
-      const cab = new THREE.Mesh(cabGeo, bodyMat);
-      cab.position.set(0, 1.28, -0.15);
-      cab.castShadow = true;
-      group.add(cab);
+      if (style !== 'van') {
+        const cabW = bodyW * 0.84;
+        const cabH = style === 'suv' ? 0.64 : style === 'exotic' || style === 'coupe' ? 0.42 : 0.54;
+        const cabL = style === 'suv' ? 2.85 : style === 'coupe' || style === 'exotic' ? 1.72 : 2.05;
+        const cabZ = style === 'suv' ? -0.32 : -0.15;
+        const cab = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, cabL), bodyMat);
+        cab.position.set(0, bodyY + bodyH * 0.5 + cabH * 0.46, cabZ);
+        cab.castShadow = true;
+        group.add(cab);
 
-      for (const [wx, wz] of [[-0.92, 1.25], [0.92, 1.25], [-0.92, -1.25], [0.92, -1.25]]) {
+        const ws = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.94, cabH * 0.72, 0.06), glassMat);
+        ws.position.set(0, bodyY + bodyH * 0.5 + cabH * 0.46, cabZ + cabL * 0.5 + 0.01);
+        ws.rotation.x = -0.35;
+        group.add(ws);
+      } else {
+        const ws = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.88, 0.62, 0.06), glassMat);
+        ws.position.set(0, 1.32, bodyL * 0.5 + 0.01);
+        group.add(ws);
+      }
+
+      // Exotic rear wing accent
+      if (style === 'exotic') {
+        const wing = new THREE.Mesh(
+          new THREE.BoxGeometry(bodyW * 0.94, 0.06, 0.3),
+          new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.4 })
+        );
+        wing.position.set(0, bodyY + 0.48, -bodyL * 0.46);
+        group.add(wing);
+      }
+
+      const wZ = bodyL * 0.31;
+      for (const [wx, wz] of [[-bodyW * 0.48, wZ], [bodyW * 0.48, wZ], [-bodyW * 0.48, -wZ], [bodyW * 0.48, -wZ]]) {
         const w = new THREE.Mesh(wheelGeo, wheelMat);
         w.rotation.z = Math.PI / 2;
         w.position.set(wx, 0.35, wz);
         group.add(w);
       }
-      for (const sx of [-0.65, 0.65]) {
+      for (const sx of [-bodyW * 0.34, bodyW * 0.34]) {
         const hl = new THREE.Mesh(new THREE.CircleGeometry(0.13, 8), headMat);
-        hl.position.set(sx, 0.72, 2.09);
+        hl.position.set(sx, bodyY, bodyL * 0.5 + 0.02);
         group.add(hl);
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.05), tailMat);
-        tl.position.set(sx, 0.72, -2.08);
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.05), brakeMat);
+        tl.position.set(sx, bodyY + 0.04, -bodyL * 0.5 - 0.02);
         group.add(tl);
       }
 
@@ -275,6 +343,7 @@ export class CityChaos {
       this.trafficGroup.add(group);
       this.traffic.push({
         group,
+        brakeMat,
         axis: d.axis,
         dir: d.dir,
         laneCoord: d.lane,
@@ -460,19 +529,34 @@ export class CityChaos {
       const dz = tz - c.z;
       const dist = Math.hypot(dx, dz);
 
-      const ahead =
+      const playerAhead =
         c.axis === 'Z'
           ? (tz - c.z) * c.dir > 0 && Math.abs(tx - c.x) < 3.2 && dist < 13
           : (tx - c.x) * c.dir > 0 && Math.abs(tz - c.z) < 3.2 && dist < 13;
 
-      if (ahead) {
+      let trafficAhead = false;
+      for (let j = 0; j < this.traffic.length; j++) {
+        const other = this.traffic[j];
+        if (other === c || other.wrecked || other.axis !== c.axis || other.dir !== c.dir) continue;
+        if (Math.abs(other.laneCoord - c.laneCoord) > 2.2) continue;
+        const gap = (other.pos - c.pos) * c.dir;
+        if (gap > 0 && gap < 11.5) {
+          trafficAhead = true;
+          break;
+        }
+      }
+
+      const braking = playerAhead || trafficAhead;
+      if (braking) {
         c.speed = Math.max(0, c.speed - 22 * dt);
-        if (c.hornCooldown <= 0 && dist < 10) {
+        c.brakeMat.emissiveIntensity = 4.2;
+        if (playerAhead && c.hornCooldown <= 0 && dist < 10) {
           c.hornCooldown = 2.8;
           this.audio.playCarHorn();
         }
       } else {
         c.speed = Math.min(c.baseSpeed, c.speed + 10 * dt);
+        c.brakeMat.emissiveIntensity = 1.5;
       }
 
       c.pos += c.dir * c.speed * dt;

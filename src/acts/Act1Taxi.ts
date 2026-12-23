@@ -32,6 +32,7 @@ export class Act1Taxi implements ActController {
   private ratingPenaltyCooldown = 0;
   private lightUpdateTimer = 0;
   private animTime = 0;
+  private lastGear = 1;
   private readonly nearestLamps: Array<{ anchor: StreetlightAnchor; distSq: number }> = [];
 
   constructor(deps: Act1Dependencies) {
@@ -62,6 +63,11 @@ export class Act1Taxi implements ActController {
 
     const driveInput = input.getDriveInput();
     const res = taxi.update(dt, driveInput, city.aabbs);
+    const spec = taxi.getVehicleSpec();
+    if (res.gear > this.lastGear && driveInput.throttle > 0 && res.speedMs > 6) {
+      audio.playGearShift();
+    }
+    this.lastGear = res.gear;
 
     if (res.boostJustTriggered) {
       audio.playBoostWhoosh();
@@ -151,11 +157,13 @@ export class Act1Taxi implements ActController {
       Math.max(driveInput.throttle, driveInput.brake),
       res.driftIntensity,
       true,
-      res.isBoosting
+      res.isBoosting,
+      res.rpm,
+      spec.enginePitchScale
     );
 
-    // Chase camera with turn lag, FOV boost, road ripple, shake
-    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting);
+    // Chase camera with turn lag, velocity drift swing, FOV boost, road ripple, shake
+    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting, taxi.vx, taxi.vz);
 
     const snap = passengers.getSnapshot(taxi.root.position);
     cityChaos.updateNavChevron(
@@ -173,6 +181,10 @@ export class Act1Taxi implements ActController {
       driftIntensity: res.driftIntensity,
       boostCharge: res.boostCharge,
       isBoosting: res.isBoosting,
+      gear: res.gear,
+      rpm: res.rpm,
+      vehicleName: spec.shortName,
+      maxDisplayKmh: spec.maxDisplayKmh,
       taxiHeading: taxi.heading,
       taxiX: taxi.root.position.x,
       taxiZ: taxi.root.position.z,

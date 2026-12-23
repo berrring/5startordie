@@ -18,8 +18,11 @@ import { SteamSystem } from './world/SteamSystem';
 import { RainSystem } from './world/RainSystem';
 import { ParticleSystem } from './world/ParticleSystem';
 import { Taxi } from './entities/Taxi';
+import type { VehicleId } from './entities/VehicleCatalog';
 import { PassengerSystem } from './entities/PassengerSystem';
+import { RadioPlayer } from './core/RadioPlayer';
 import { HUD } from './ui/HUD';
+import { FreeRoam } from './acts/FreeRoam';
 import { Act1Taxi } from './acts/Act1Taxi';
 import { Act2Hitman, type Act2Snapshot } from './acts/Act2Hitman';
 import { Act3Ufo, type Act3Snapshot } from './acts/Act3Ufo';
@@ -40,6 +43,10 @@ interface DebugHook {
     speedKmh: number;
     driftIntensity: number;
     boostCharge: number;
+    vehicleId: VehicleId;
+    gear: number;
+    cameraMode: string;
+    radio: ReturnType<RadioPlayer['getState']>;
     taxi: { x: number; z: number; heading: number };
     passenger: ReturnType<PassengerSystem['getSnapshot']>;
     act2: Act2Snapshot;
@@ -47,6 +54,7 @@ interface DebugHook {
     act4: Act4Snapshot;
   };
   startShift: () => void;
+  startFreeRoam: () => void;
   nextAct: () => void;
   restart: () => void;
 }
@@ -222,6 +230,8 @@ function bootstrap(): void {
   const gameState = new GameStateManager();
   const input = new InputManager();
   const audio = new AudioEngine();
+  const radio = new RadioPlayer();
+  void radio.init();
   const cameraRig = new CameraRig(camera);
 
   const passengers = new PassengerSystem(city.pickupSpots, gameState);
@@ -231,11 +241,28 @@ function bootstrap(): void {
   window.addEventListener('pointerdown', unlockAudio, { once: true });
   window.addEventListener('keydown', unlockAudio, { once: true });
 
+  const selectVehicle = (id: VehicleId, announce = true) => {
+    const spec = taxi.setVehicle(id);
+    hud.setActiveVehicleUI(id);
+    if (announce) {
+      audio.unlock();
+      audio.playCarSwitch();
+      hud.showToast(`${spec.name} · ${spec.drivetrain}`, 'info');
+    }
+  };
+
   const hud = new HUD(uiRoot, gameState, {
     onStartShift: () => {
       audio.unlock();
       gameState.startShift();
+      if (!radio.getState().playing) radio.play();
     },
+    onStartFreeRoam: () => {
+      audio.unlock();
+      gameState.startFreeRoam();
+      if (!radio.getState().playing) radio.play();
+    },
+    onSelectVehicle: (id) => selectVehicle(id, true),
     onReplayAct: () => {
       audio.unlock();
       gameState.restartCurrentAct();
@@ -250,10 +277,73 @@ function bootstrap(): void {
       gameState.addCash(5);
       hud.showToast('+$5 data synergy bonus', 'gold');
     },
+    onRadioToggle: () => {
+      audio.unlock();
+      radio.togglePlay();
+    },
+    onRadioPrev: () => {
+      audio.unlock();
+      radio.prev();
+    },
+    onRadioNext: () => {
+      audio.unlock();
+      radio.next();
+    },
+    onRadioVolume: (vol) => radio.setVolume(vol),
+    onRadioFiles: (files) => {
+      audio.unlock();
+      const added = radio.addLocalFiles(files);
+      if (added > 0) {
+        hud.showToast(`Loaded ${added} local track${added > 1 ? 's' : ''} into radio`, 'gold');
+      }
+    },
+    onRadioMode: (mode) => {
+      audio.unlock();
+      radio.setMode(mode);
+    },
+    onRadioYouTubeUrl: (url) => {
+      audio.unlock();
+      const res = radio.loadYouTubeUrl(url);
+      if (res.ok) {
+        hud.showToast(`Streaming: ${res.label}`, 'gold');
+      }
+    },
+  });
+
+  radio.mountYouTubeContainer(hud.getYouTubeMountElement());
+  radio.onChange((st) => hud.updateRadioState(st));
+  radio.onNotice((msg, tone) => hud.showToast(msg, tone));
+
+  // Full-window drag-and-drop for local MP3/WAV/OGG/M4A playlists
+  window.addEventListener('dragover', (e) => {
+    e.preventDefault();
+  });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      audio.unlock();
+      const added = radio.addLocalFiles(e.dataTransfer.files);
+      if (added > 0) {
+        hud.showToast(`Added ${added} track${added > 1 ? 's' : ''} to radio!`, 'gold');
+      }
+    }
   });
 
   const cityChaos = new CityChaos(gameState, audio, cameraRig, particles, hud);
   scene.add(cityChaos.group);
+
+  const freeRoam = new FreeRoam({
+    gameState,
+    input,
+    audio,
+    cameraRig,
+    city,
+    cityChaos,
+    particles,
+    taxi,
+    hud,
+    streetLightPool,
+  });
 
   // Act 1 controller + clean hooks for Acts 2–4
   const act1 = new Act1Taxi({
@@ -356,6 +446,7 @@ function bootstrap(): void {
   });
 
   const acts = new Map<GameActState, ActController>([
+    ['FREE_ROAM', freeRoam],
     ['ACT1_TAXI', act1],
     ['ACT2_HITMAN', act2],
     ['ACT3_UFO', act3],
@@ -372,9 +463,14 @@ function bootstrap(): void {
   });
 
   gameState.events.on('state:change', ({ to }) => {
-    const showChaos = to === 'ACT1_TAXI' || to === 'ACT2_HITMAN' || to === 'ACT3_UFO';
+    const showChaos =
+      to === 'MENU' ||
+      to === 'FREE_ROAM' ||
+      to === 'ACT1_TAXI' ||
+      to === 'ACT2_HITMAN' ||
+      to === 'ACT3_UFO';
     cityChaos.group.visible = showChaos;
-    if (!showChaos) {
+    if (!showChaos || to === 'MENU' || to === 'FREE_ROAM') {
       cityChaos.updateNavChevron(taxi.root.position, 0, 0, 0x4de3ff, 0, false);
     }
     if (to === 'TRANSITION') {
@@ -412,16 +508,55 @@ function bootstrap(): void {
   gameState.events.on('fare:pickup', () => audio.playPickup());
   gameState.events.on('fare:dropoff', () => audio.playDropoff());
 
-  // Hotkeys: M (mute), N (skip to next act teaser), R (restart current act)
+  // Hotkeys: M (mute), V (swap car), C (camera mode), [ ] P (radio), N (next act), R (restart)
+  const isCurrentlyOnFoot = () =>
+    (gameState.state === 'ACT2_HITMAN' && act2.getSnapshot().phase === 'ON_FOOT') ||
+    (gameState.state === 'ACT3_UFO' && act3.getSnapshot().mode === 'ON_FOOT') ||
+    (gameState.state === 'ACT4_GLITCH' && act4.getSnapshot().mode === 'ON_FOOT');
+
   input.onKeyPress('KeyM', () => {
     audio.unlock();
     const muted = audio.toggleMute();
+    radio.setMuted(muted);
     gameState.setMuted(muted);
+  });
+
+  input.onKeyPress('KeyV', () => {
+    if (isCurrentlyOnFoot()) return;
+    audio.unlock();
+    const spec = taxi.cycleVehicle();
+    hud.setActiveVehicleUI(spec.id);
+    audio.playCarSwitch();
+    hud.showToast(`${spec.name} · ${spec.drivetrain}`, 'info');
+  });
+
+  input.onKeyPress('KeyC', () => {
+    if (isCurrentlyOnFoot() || gameState.state === 'MENU') return;
+    cameraRig.cycleViewMode();
+    hud.showToast(`CAMERA: ${cameraRig.getViewModeLabel()}`, 'info');
+  });
+
+  input.onKeyPress('BracketLeft', () => {
+    audio.unlock();
+    radio.prev();
+    hud.showToast(`RADIO: ${radio.getState().title}`, 'info');
+  });
+
+  input.onKeyPress('BracketRight', () => {
+    audio.unlock();
+    radio.next();
+    hud.showToast(`RADIO: ${radio.getState().title}`, 'info');
+  });
+
+  input.onKeyPress('KeyP', () => {
+    audio.unlock();
+    const playing = radio.togglePlay();
+    hud.showToast(playing ? `PLAYING: ${radio.getState().title}` : 'RADIO PAUSED', 'info');
   });
 
   input.onKeyPress('KeyN', () => {
     audio.unlock();
-    if (gameState.state !== 'TRANSITION') {
+    if (gameState.state !== 'TRANSITION' && gameState.state !== 'FREE_ROAM') {
       gameState.triggerNextActTeaser();
     }
   });
@@ -451,6 +586,10 @@ function bootstrap(): void {
       speedKmh: taxi.getSpeedKmh(),
       driftIntensity: taxi.driftIntensity,
       boostCharge: taxi.boostCharge,
+      vehicleId: taxi.vehicleId,
+      gear: taxi.gear,
+      cameraMode: cameraRig.getViewModeLabel(),
+      radio: radio.getState(),
       taxi: {
         x: Math.round(taxi.root.position.x * 100) / 100,
         z: Math.round(taxi.root.position.z * 100) / 100,
@@ -464,6 +603,10 @@ function bootstrap(): void {
     startShift: () => {
       audio.unlock();
       gameState.startShift();
+    },
+    startFreeRoam: () => {
+      audio.unlock();
+      gameState.startFreeRoam();
     },
     nextAct: () => {
       audio.unlock();

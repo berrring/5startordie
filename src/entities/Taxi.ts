@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DriveInput } from '../core/InputManager';
 import type { BuildingAABB } from '../world/CityGenerator';
+import {
+  VEHICLE_LIST,
+  getVehicleSpec,
+  buildCustomCarVisual,
+  type VehicleId,
+  type VehicleSpec,
+  type BuiltCarVisual,
+} from './VehicleCatalog';
 
 const TAXI_MODEL_URL = `${import.meta.env.BASE_URL}models/taxi.glb`;
 const TARGET_TAXI_LENGTH = 4.65;
@@ -25,6 +33,8 @@ export interface TaxiUpdateResult {
   isBoosting: boolean;
   boostJustTriggered: boolean;
   driftCompletedPoints: number;
+  gear: number;
+  rpm: number;
   rearLeftWorld: THREE.Vector3;
   rearRightWorld: THREE.Vector3;
   collisions: TaxiCollisionInfo[];
@@ -108,6 +118,13 @@ export class Taxi {
   public driftIntensity = 0;
   public boostCharge = 0.55;
   public isBoosting = false;
+  public vehicleId: VehicleId = 'taxi';
+  public gear = 1;
+  public rpm = 0.2;
+
+  private readonly customCarVisuals = new Map<VehicleId, BuiltCarVisual>();
+  private glbLoaded = false;
+  private prevGear = 1;
 
   private boostTimer = 0;
   private driftAccum = 0;
@@ -622,9 +639,15 @@ export class Taxi {
         this.rearLeftLocal.set(size.x * 0.44, 0.08, min.z + size.z * 0.22);
         this.rearRightLocal.set(-size.x * 0.44, 0.08, min.z + size.z * 0.22);
 
-        // Hide procedural fallback now that the real GLB cab is mounted
-        this.proceduralBodyGroup.visible = false;
-        this.proceduralWheelsGroup.visible = false;
+        // Hide procedural fallback only if taxi is still active vehicle
+        this.glbLoaded = true;
+        if (this.vehicleId === 'taxi') {
+          this.proceduralBodyGroup.visible = false;
+          this.proceduralWheelsGroup.visible = false;
+          this.glbWrapper.visible = true;
+        } else {
+          this.glbWrapper.visible = false;
+        }
       },
       undefined,
       (err) => {
@@ -636,7 +659,75 @@ export class Taxi {
   setOccupied(occupied: boolean): void {
     this.occupied = occupied;
     this.roofSignMat.emissiveIntensity = occupied ? 0.22 : 2.1;
-    this.roofBeaconLight.intensity = occupied ? 0.0 : 0.72;
+    this.roofBeaconLight.intensity = occupied || this.vehicleId !== 'taxi' ? 0.0 : 0.72;
+  }
+
+  getVehicleSpec(): VehicleSpec {
+    return getVehicleSpec(this.vehicleId);
+  }
+
+  setVehicle(id: VehicleId): VehicleSpec {
+    this.vehicleId = id;
+    const spec = getVehicleSpec(id);
+    const isTaxi = id === 'taxi';
+
+    if (isTaxi) {
+      this.glbWrapper.visible = this.glbLoaded;
+      this.proceduralBodyGroup.visible = !this.glbLoaded;
+      this.proceduralWheelsGroup.visible = !this.glbLoaded;
+      this.roofBeaconLight.intensity = this.occupied ? 0.0 : 0.72;
+      for (const [, v] of this.customCarVisuals) {
+        v.group.visible = false;
+      }
+    } else {
+      this.glbWrapper.visible = false;
+      this.proceduralBodyGroup.visible = false;
+      this.proceduralWheelsGroup.visible = false;
+      this.roofBeaconLight.intensity = 0.0;
+
+      if (!this.customCarVisuals.has(id)) {
+        const built = buildCustomCarVisual(id);
+        this.customCarVisuals.set(id, built);
+        this.bodyPivot.add(built.group);
+      }
+      for (const [vid, v] of this.customCarVisuals) {
+        v.group.visible = vid === id;
+      }
+    }
+
+    // Reposition headlights, taillights, exhaust flames, and drift smoke anchors
+    for (const h of this.headSpotLights) {
+      h.lens.visible = isTaxi;
+      h.lens.position.set(h.side * spec.headlightX, spec.headlightY, spec.headlightZ);
+      h.light.position.set(h.side * spec.headlightX, spec.headlightY + 0.06, spec.headlightZ);
+      h.cone.position.set(h.side * spec.headlightX, spec.headlightY - 0.3, spec.headlightZ + 6.7);
+    }
+    for (const rl of this.rearBrakeLenses) {
+      rl.mesh.visible = isTaxi;
+      rl.mesh.position.set(rl.side * spec.taillightX, spec.taillightY, spec.taillightZ);
+    }
+    for (const rh of this.rearBrakeHalos) {
+      rh.sprite.position.set(rh.side * spec.taillightX, spec.taillightY, spec.taillightZ - 0.06);
+    }
+    this.tailGlowLight.position.set(0, spec.taillightY - 0.32, spec.taillightZ - 0.9);
+    for (let i = 0; i < this.exhaustFlames.length; i++) {
+      const side = i === 0 ? -1 : 1;
+      this.exhaustFlames[i].position.set(
+        side * spec.exhaustX,
+        spec.exhaustY,
+        spec.exhaustZ - 0.55
+      );
+    }
+    this.rearLeftLocal.set(spec.wheelHalfWidth, 0.08, spec.rearWheelZ);
+    this.rearRightLocal.set(-spec.wheelHalfWidth, 0.08, spec.rearWheelZ);
+
+    return spec;
+  }
+
+  cycleVehicle(): VehicleSpec {
+    const idx = VEHICLE_LIST.findIndex((v) => v.id === this.vehicleId);
+    const next = VEHICLE_LIST[(idx + 1) % VEHICLE_LIST.length];
+    return this.setVehicle(next.id);
   }
 
   isOccupied(): boolean {
@@ -657,6 +748,9 @@ export class Taxi {
     this.boostTimer = 0;
     this.driftAccum = 0;
     this.wasHandbraking = false;
+    this.gear = 1;
+    this.prevGear = 1;
+    this.rpm = 0.2;
     for (const f of this.exhaustFlames) f.visible = false;
     this.steerVisual = 0;
     this.rollVisual = 0;
@@ -676,32 +770,28 @@ export class Taxi {
 
   update(dt: number, input: DriveInput, aabbs: BuildingAABB[]): TaxiUpdateResult {
     this.idleTime += dt;
+    const spec = getVehicleSpec(this.vehicleId);
 
-    // Forward & left basis vectors (forward = +Z, left = +X when heading = 0)
+    // 1. Decompose world velocity into current car basis (forward = +Z, left = +X)
     const sinH = Math.sin(this.heading);
     const cosH = Math.cos(this.heading);
-    const fx = sinH;
-    const fz = cosH;
-    const lx = cosH;
-    const lz = -sinH;
+    let vForward = this.vx * sinH + this.vz * cosH;
+    let vLateral = this.vx * cosH - this.vz * sinH;
+    const speedBefore = Math.hypot(this.vx, this.vz);
 
-    // Decompose current velocity into local forward & lateral components
-    let vForward = this.vx * fx + this.vz * fz;
-    let vLateral = this.vx * lx + this.vz * lz;
-
-    // Drift-to-Boost Nitro logic
+    // 2. Drift-to-Boost Nitro logic
     let boostJustTriggered = false;
     let driftCompletedPoints = 0;
 
-    if (input.handbrake && Math.abs(vForward) > 7.0) {
+    if (input.handbrake && Math.abs(vForward) > 6.5) {
       this.driftAccum += dt;
-      this.boostCharge = Math.min(1, this.boostCharge + dt * 0.44);
+      this.boostCharge = Math.min(1, this.boostCharge + dt * 0.46);
     }
     if (!input.handbrake && this.wasHandbraking) {
       if (this.driftAccum > 0.35) {
-        driftCompletedPoints = Math.min(450, Math.round(this.driftAccum * 180));
+        driftCompletedPoints = Math.min(450, Math.round(this.driftAccum * 190));
         if (input.throttle > 0 && this.boostCharge >= 0.22) {
-          this.boostTimer = Math.max(this.boostTimer, 0.65);
+          this.boostTimer = Math.max(this.boostTimer, 0.7);
           this.boostCharge = Math.max(0, this.boostCharge - 0.22);
           boostJustTriggered = true;
         }
@@ -716,7 +806,7 @@ export class Taxi {
         boostJustTriggered = true;
       }
       this.boostTimer = Math.max(this.boostTimer, 0.14);
-      this.boostCharge = Math.max(0, this.boostCharge - dt * 0.48);
+      this.boostCharge = Math.max(0, this.boostCharge - dt * 0.42);
     }
 
     if (this.boostTimer > 0) {
@@ -726,58 +816,72 @@ export class Taxi {
       this.isBoosting = false;
     }
 
-    // Snappy heavier-feeling arcade acceleration / braking / turbo
-    const maxForward = this.isBoosting ? 52.0 : 39.0; // ~140 km/h normal, ~187 km/h nitro!
-    const maxReverse = -12.0;
+    // 3. Progressive speed-sensitive steering
+    const steerSmooth = 1 - Math.exp(-10.5 * dt);
+    this.steerVisual += (input.steer - this.steerVisual) * steerSmooth;
+
+    const absFwd = Math.abs(vForward);
+    const steerAuthority = Math.min(1, absFwd / 5.0) * (vForward >= -0.2 ? 1 : -1);
+    const highSpeedDamp = 1 / (1 + speedBefore * spec.highSpeedSteerDamp);
+    const yawRate =
+      (input.handbrake ? spec.steerRate * 1.32 : spec.steerRate) *
+      this.steerVisual *
+      steerAuthority *
+      highSpeedDamp;
+    this.heading += yawRate * dt;
+
+    // 4. CRITICAL: Re-project EXISTING world velocity onto NEW forward/left basis
+    //    so steering creates true slip-angle momentum instead of turning on rails!
+    const nSin = Math.sin(this.heading);
+    const nCos = Math.cos(this.heading);
+    vForward = this.vx * nSin + this.vz * nCos;
+    vLateral = this.vx * nCos - this.vz * nSin;
+
+    // 5. Torque-curved acceleration, clean stop-before-reverse braking & drag
+    const maxForward = this.isBoosting ? spec.boostMaxForward : spec.maxForward;
+    const maxReverse = -14.0;
+    const speedRatio = Math.min(1, Math.max(0, vForward / Math.max(1, spec.maxForward)));
+    const torqueCurve = 1.0 - 0.34 * speedRatio * speedRatio;
     let accel = 0;
 
     if (this.isBoosting) {
-      accel = 56.0;
+      accel = spec.boostAccel;
     } else if (input.throttle > 0) {
-      accel = vForward < 0 ? 42.0 : 31.0 * input.throttle;
+      accel = vForward < -0.5 ? spec.brakeForce * 1.2 : spec.accel * torqueCurve * input.throttle;
     } else if (input.brake > 0) {
-      accel = vForward > 0.5 ? -38.0 * input.brake : -18.0 * input.brake;
+      if (vForward > 0.6) {
+        accel = -spec.brakeForce * input.brake;
+      } else {
+        accel = -16.0 * input.brake;
+      }
     } else {
-      const drag = Math.exp(-1.45 * dt);
+      const drag = Math.exp(-0.95 * dt);
       vForward *= drag;
       if (Math.abs(vForward) < 0.08) vForward = 0;
     }
 
+    // Gentle handbrake decel so drifts carry fluid momentum around intersections
     if (input.handbrake) {
-      const hbDecel = 11.5 * dt;
+      const hbDecel = 5.2 * dt;
       if (vForward > 0) vForward = Math.max(0, vForward - hbDecel);
       else if (vForward < 0) vForward = Math.min(0, vForward + hbDecel);
     }
 
     vForward = Math.max(maxReverse, Math.min(maxForward, vForward + accel * dt));
 
-    // Snappier steering angular velocity
-    const steerSmooth = 1 - Math.exp(-13 * dt);
-    this.steerVisual += (input.steer - this.steerVisual) * steerSmooth;
-
-    const speedAbs = Math.abs(vForward);
-    const steerAuthority = Math.min(1, speedAbs / 4.2) * (vForward >= -0.05 ? 1 : -1);
-    const highSpeedDamp = 1 / (1 + speedAbs * 0.011);
-    const yawRate = (input.handbrake ? 3.25 : 2.45) * this.steerVisual * steerAuthority * highSpeedDamp;
-    this.heading += yawRate * dt;
-
-    // Strong lateral drift grip drop & playful tail kick-out
-    const lateralGrip = input.handbrake ? 1.55 : 9.4;
+    // 6. Progressive lateral tire grip + gentle counter-steer drift stabilization
+    const lateralGrip = input.handbrake ? spec.driftGrip : spec.grip;
     vLateral *= Math.exp(-lateralGrip * dt);
 
-    if (input.handbrake && speedAbs > 6 && Math.abs(this.steerVisual) > 0.1) {
-      vLateral -= this.steerVisual * 9.5 * dt;
-    } else if (speedAbs > 16 && Math.abs(this.steerVisual) > 0.35) {
-      vLateral -= this.steerVisual * 3.2 * dt;
+    if (input.handbrake && absFwd > 6.5 && Math.abs(this.steerVisual) > 0.08) {
+      vLateral -= this.steerVisual * spec.driftAssist * dt;
     }
+    // Clamp extreme sideways spinout
+    vLateral = Math.max(-19, Math.min(19, vLateral));
 
-    // Recompute basis after yaw update and convert back to world velocity
-    const nSin = Math.sin(this.heading);
-    const nCos = Math.cos(this.heading);
+    // 7. Reconstruct world velocity & advance position
     this.vx = nSin * vForward + nCos * vLateral;
     this.vz = nCos * vForward - nSin * vLateral;
-
-    // Advance position
     this.root.position.x += this.vx * dt;
     this.root.position.z += this.vz * dt;
 
@@ -788,34 +892,63 @@ export class Taxi {
     this.forwardSpeed = this.vx * nSin + this.vz * nCos;
     this.lateralSpeed = this.vx * nCos - this.vz * nSin;
 
+    // 8. 6-Speed Automatic Gearbox & RPM simulation
+    const normGear = Math.min(1, Math.max(0, Math.abs(this.forwardSpeed) / spec.maxForward));
+    if (this.forwardSpeed < -0.5) {
+      this.gear = 1;
+      this.rpm = 0.25 + Math.min(0.6, Math.abs(this.forwardSpeed) / 14 * 0.6);
+    } else {
+      const rawGear = Math.min(6, Math.max(1, Math.floor(normGear * 5.8) + 1));
+      this.gear = rawGear;
+      const bandLow = (rawGear - 1) / 5.8;
+      const bandPos = Math.min(1, Math.max(0, (normGear - bandLow) * 5.8));
+      const targetRpm = Math.min(1, 0.22 + bandPos * 0.72 + (this.isBoosting ? 0.14 : 0));
+      this.rpm += (targetRpm - this.rpm) * (1 - Math.exp(-10 * dt));
+    }
+    this.prevGear = this.gear;
+    void this.prevGear;
+
     // Drift intensity (0..1)
     const slipSpeed = Math.abs(this.lateralSpeed);
     const speedNorm = Math.min(1, Math.hypot(this.vx, this.vz) / 14);
     const rawDrift =
-      (input.handbrake && speedNorm > 0.35 ? 0.55 : 0) + Math.min(1, slipSpeed / 7.5);
+      (input.handbrake && speedNorm > 0.3 ? 0.52 : 0) + Math.min(1, slipSpeed / 7.2);
     this.driftIntensity = Math.min(1, rawDrift * speedNorm);
 
     // Apply transform & visual body dynamics
     this.root.rotation.y = this.heading;
 
     const wheelAngle = (this.forwardSpeed * dt) / this.wheelRadius;
-    for (const w of this.wheelSpinMeshes) {
-      w.rotation.x += wheelAngle;
+    const activeCustom = this.vehicleId === 'taxi' ? undefined : this.customCarVisuals.get(this.vehicleId);
+    if (activeCustom) {
+      for (const w of activeCustom.wheelSpinMeshes) {
+        w.rotation.x += wheelAngle;
+      }
+      activeCustom.frontLeftPivot.rotation.y = this.steerVisual * 0.44;
+      activeCustom.frontRightPivot.rotation.y = this.steerVisual * 0.44;
+    } else {
+      for (const w of this.wheelSpinMeshes) {
+        w.rotation.x += wheelAngle;
+      }
+      this.frontLeftPivot.rotation.y = this.steerVisual * 0.46;
+      this.frontRightPivot.rotation.y = this.steerVisual * 0.46;
     }
-    this.frontLeftPivot.rotation.y = this.steerVisual * 0.46;
-    this.frontRightPivot.rotation.y = this.steerVisual * 0.46;
 
-    // Pronounced arcade body roll, nose dive on braking, squat on boost/acceleration
-    const speedFactor = Math.min(1, Math.abs(this.forwardSpeed) / 14);
-    const targetRoll = this.steerVisual * speedFactor * 0.145 + (this.lateralSpeed / 14) * 0.08;
-    const isBraking = (input.brake > 0 && this.forwardSpeed > 0.5) || (input.handbrake && this.forwardSpeed > 1.5);
-    const targetPitch = this.isBoosting
-      ? -0.095
+    // Tuned per-car body roll, nose dive on braking, squat on boost/acceleration
+    const speedFactor = Math.min(1, Math.abs(this.forwardSpeed) / 15);
+    const targetRoll =
+      (this.steerVisual * speedFactor * 0.125 + (this.lateralSpeed / 16) * 0.065) *
+      spec.bodyRollScale;
+    const isBraking =
+      (input.brake > 0 && this.forwardSpeed > 0.5) ||
+      (input.handbrake && this.forwardSpeed > 1.5);
+    const targetPitch = (this.isBoosting
+      ? -0.08
       : isBraking
-        ? 0.095
+        ? 0.075
         : input.throttle > 0
-          ? -0.058 * input.throttle
-          : 0;
+          ? -0.045 * input.throttle
+          : 0) * Math.max(0.55, spec.bodyRollScale);
 
     const bodyBlend = 1 - Math.exp(-10.5 * dt);
     this.rollVisual += (targetRoll - this.rollVisual) * bodyBlend;
@@ -835,19 +968,23 @@ export class Taxi {
     // Subtle engine idle hum bounce
     this.bodyPivot.rotation.z = this.rollVisual;
     this.bodyPivot.rotation.x = this.pitchVisual;
-    this.bodyPivot.position.y = Math.sin(this.idleTime * 22) * 0.008;
+    this.bodyPivot.position.y = Math.sin(this.idleTime * 22) * 0.006;
 
     // Sleek brake light glow flare + halo sprite intensity
-    this.brakeLightMat.emissiveIntensity = isBraking ? 4.2 : 2.25;
-    this.tailGlowLight.intensity = isBraking ? 4.0 : 1.5;
+    const brakeIntensity = isBraking ? 4.4 : 2.25;
+    this.brakeLightMat.emissiveIntensity = brakeIntensity;
+    if (activeCustom) {
+      activeCustom.brakeMat.emissiveIntensity = brakeIntensity;
+    }
+    this.tailGlowLight.intensity = isBraking ? 4.2 : 1.5;
     for (const h of this.rearBrakeHalos) {
       const sm = h.sprite.material as THREE.SpriteMaterial;
-      sm.opacity = isBraking ? 0.95 : 0.62;
-      const sx = isBraking ? 0.98 : 0.72;
-      h.sprite.scale.set(sx, isBraking ? 0.56 : 0.42, 1);
+      sm.opacity = isBraking ? 0.92 : 0.54;
+      const sx = isBraking ? 0.95 : 0.68;
+      h.sprite.scale.set(sx, isBraking ? 0.54 : 0.4, 1);
     }
 
-    // Softly attenuate headlights when parked inches from a wall (avoids harsh bright circles)
+    // Softly attenuate headlights when parked inches from a wall
     const wallDist = this.getForwardWallDistance(aabbs, 7.5);
     const proximity = Math.min(1, Math.max(0, wallDist / 7.5));
     const spotIntensity = 9 + proximity * 21;
@@ -855,8 +992,8 @@ export class Taxi {
       h.light.intensity = spotIntensity;
     }
 
-    // Slight cone flicker for rainy atmosphere + proximity fade (softer & subtler)
-    const coneOpacity = (0.03 + proximity * 0.075) + Math.sin(this.idleTime * 11) * 0.005;
+    // Slight cone flicker for rainy atmosphere + proximity fade
+    const coneOpacity = 0.03 + proximity * 0.075 + Math.sin(this.idleTime * 11) * 0.005;
     for (const c of this.headlightCones) {
       const mat = c.material as THREE.ShaderMaterial;
       if (mat.uniforms?.uOpacity) {
@@ -865,8 +1002,14 @@ export class Taxi {
     }
 
     // Update rear tire world anchors for drift smoke particles
-    this.rearLeftWorld.copy(this.rearLeftLocal).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.heading).add(this.root.position);
-    this.rearRightWorld.copy(this.rearRightLocal).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.heading).add(this.root.position);
+    this.rearLeftWorld
+      .copy(this.rearLeftLocal)
+      .applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.heading)
+      .add(this.root.position);
+    this.rearRightWorld
+      .copy(this.rearRightLocal)
+      .applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.heading)
+      .add(this.root.position);
 
     return {
       speedMs: Math.hypot(this.vx, this.vz),
@@ -878,6 +1021,8 @@ export class Taxi {
       isBoosting: this.isBoosting,
       boostJustTriggered,
       driftCompletedPoints,
+      gear: this.gear,
+      rpm: this.rpm,
       rearLeftWorld: this.rearLeftWorld,
       rearRightWorld: this.rearRightWorld,
       collisions,

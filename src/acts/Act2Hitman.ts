@@ -1345,14 +1345,17 @@ export class Act2Hitman implements ActController {
       this.updateStreetlightPool();
     }
 
+    const spec = taxi.getVehicleSpec();
     audio.updateVehicleAudio(
       res.speedKmh,
       Math.max(driveInput.throttle, driveInput.brake),
       res.driftIntensity,
       true,
-      res.isBoosting
+      res.isBoosting,
+      res.rpm,
+      spec.enginePitchScale
     );
-    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting);
+    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting, taxi.vx, taxi.vz);
   }
 
   private updateOnFootPhase(dt: number): void {

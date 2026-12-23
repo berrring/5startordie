@@ -1582,8 +1582,9 @@ export class Act3Ufo implements ActController {
       this.updateStreetlightPool();
     }
 
-    audio.updateVehicleAudio(res.speedKmh, Math.max(driveInput.throttle, driveInput.brake), res.driftIntensity, true, res.isBoosting);
-    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting);
+    const spec = taxi.getVehicleSpec();
+    audio.updateVehicleAudio(res.speedKmh, Math.max(driveInput.throttle, driveInput.brake), res.driftIntensity, true, res.isBoosting, res.rpm, spec.enginePitchScale);
+    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting, taxi.vx, taxi.vz);
   }
 
   private updateOnFoot(dt: number): void {

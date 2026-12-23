@@ -63,29 +63,41 @@ export class AudioEngine {
     throttle: number,
     driftIntensity: number,
     isPlaying: boolean,
-    isBoosting = false
+    isBoosting = false,
+    rpm = -1,
+    pitchScale = 1.0
   ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
     if (this.engineOscMain && this.engineOscSub && this.engineFilter && this.engineGain) {
-      const speedNorm = Math.min(1.25, Math.max(0, speedKmh / 140));
-      // Punchy 3-gear RPM curve + turbo boost pitch lift
-      const gearCycle = speedNorm < 0.34 ? speedNorm / 0.34 : speedNorm < 0.68 ? (speedNorm - 0.34) / 0.34 : (speedNorm - 0.68) / 0.32;
-      const baseFreq = isPlaying
-        ? 52 + speedNorm * 82 + gearCycle * 30 + Math.abs(throttle) * 18 + (isBoosting ? 38 : 0)
-        : 40;
+      const speedNorm = Math.min(1.5, Math.max(0, speedKmh / 150));
+      let baseFreq: number;
+      if (isPlaying && rpm >= 0) {
+        baseFreq = (48 + rpm * 124 + (isBoosting ? 36 : 0)) * pitchScale;
+      } else {
+        const gearCycle =
+          speedNorm < 0.34
+            ? speedNorm / 0.34
+            : speedNorm < 0.68
+              ? (speedNorm - 0.34) / 0.34
+              : (speedNorm - 0.68) / 0.32;
+        baseFreq = isPlaying
+          ? (52 + speedNorm * 82 + gearCycle * 30 + Math.abs(throttle) * 18 + (isBoosting ? 38 : 0)) *
+            pitchScale
+          : 40;
+      }
       const cutoff = isPlaying
-        ? 220 + speedNorm * 950 + Math.abs(throttle) * 380 + (isBoosting ? 650 : 0)
+        ? 220 + (rpm >= 0 ? rpm * 1250 : speedNorm * 950) + Math.abs(throttle) * 380 + (isBoosting ? 650 : 0)
         : 150;
       const vol = isPlaying
-        ? 0.068 + speedNorm * 0.08 + Math.abs(throttle) * 0.035 + (isBoosting ? 0.05 : 0)
+        ? 0.068 + (rpm >= 0 ? rpm * 0.085 : speedNorm * 0.08) + Math.abs(throttle) * 0.03 + (isBoosting ? 0.048 : 0)
         : 0.025;
 
-      this.engineOscMain.frequency.setTargetAtTime(baseFreq, now, 0.05);
-      this.engineOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
-      this.engineGain.gain.setTargetAtTime(vol, now, 0.06);
+      this.engineOscMain.frequency.setTargetAtTime(baseFreq, now, 0.045);
+      this.engineOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.045);
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
+      this.engineGain.gain.setTargetAtTime(vol, now, 0.055);
     }
 
     if (this.rainGain) {
@@ -805,6 +817,36 @@ export class AudioEngine {
 
     src.start();
     this.screechTone.start();
+  }
+
+  playGearShift(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const bufLen = Math.floor(this.ctx.sampleRate * 0.075);
+    const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.25));
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 420;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+  }
+
+  playCarSwitch(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(440, now, 0.1, 0.09, 'triangle');
+    this.playTone(659.25, now + 0.06, 0.16, 0.1, 'sine');
   }
 
   dispose(): void {
