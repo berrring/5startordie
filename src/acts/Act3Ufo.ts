@@ -5,6 +5,7 @@ import type { AudioEngine } from '../core/AudioEngine';
 import type { CameraRig } from '../core/CameraRig';
 import type { BuildingAABB, CityData, StreetlightAnchor } from '../world/CityGenerator';
 import type { ParticleSystem } from '../world/ParticleSystem';
+import type { CityChaos, PowerupKind } from '../world/CityChaos';
 import type { Taxi } from '../entities/Taxi';
 import type { HUD } from '../ui/HUD';
 
@@ -36,6 +37,9 @@ export interface Act3Snapshot {
   targetX: number;
   targetZ: number;
   distance: number;
+  boostCharge: number;
+  isBoosting: boolean;
+  overdriveRemaining: number;
 }
 
 export interface Act3Dependencies {
@@ -47,6 +51,7 @@ export interface Act3Dependencies {
   audio: AudioEngine;
   cameraRig: CameraRig;
   city: CityData;
+  cityChaos: CityChaos;
   particles: ParticleSystem;
   taxi: Taxi;
   hud: HUD;
@@ -124,6 +129,14 @@ interface CashBill {
   vz: number;
   collected: boolean;
   age: number;
+}
+
+interface HazardBarrel {
+  mesh: THREE.Mesh;
+  x: number;
+  z: number;
+  hp: number;
+  alive: boolean;
 }
 
 const UFO_HOME = { x: 0, y: 17.5, z: 8 };
@@ -294,6 +307,8 @@ export class Act3Ufo implements ActController {
   private shockwaves: ShockwaveRing[] = [];
   private tracers: Tracer[] = [];
   private cashBills: CashBill[] = [];
+  private barrels: HazardBarrel[] = [];
+  private hitstopTimer = 0;
 
   // Act state
   private mode: Act3Mode = 'DRIVING';
@@ -677,14 +692,20 @@ export class Act3Ufo implements ActController {
     this.deps.camera.fov = 58;
     this.deps.camera.updateProjectionMatrix();
     this.deps.particles.clear();
+    this.deps.cityChaos.reset();
+    this.hitstopTimer = 0;
     this.deps.taxi.reset(0, -24, 0); // face +Z straight toward hovering Mothership UFO!
     this.deps.taxi.setOccupied(false);
     this.deps.cameraRig.snapBehind(this.deps.taxi.root.position, this.deps.taxi.heading);
 
-    // Spawn 3 glowing cyan alien pylons + 3 alien-tinted syndicate thugs
+    // Spawn 3 glowing cyan alien pylons + 3 alien-tinted syndicate thugs + 4 explosive hazard barrels
     for (const pc of PYLON_COORDS) {
       this.spawnPylon(pc.x, pc.z);
     }
+    this.spawnBarrel(-7.2, 5.0);
+    this.spawnBarrel(7.2, 5.0);
+    this.spawnBarrel(-6.5, 16.0);
+    this.spawnBarrel(6.5, 16.0);
     this.spawnMinion(-5.5, 13.5, true);
     this.spawnMinion(5.5, 13.5, true);
     this.spawnMinion(0, 17.0, true);
@@ -702,6 +723,86 @@ export class Act3Ufo implements ActController {
     this.shockwaves.length = 0;
     this.tracers.length = 0;
     this.cashBills.length = 0;
+    this.barrels.length = 0;
+  }
+
+  private spawnBarrel(x: number, z: number): void {
+    const barrelMat = new THREE.MeshStandardMaterial({
+      color: 0xcc2222,
+      emissive: new THREE.Color(0x550808),
+      emissiveIntensity: 0.7,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const bandMat = new THREE.MeshBasicMaterial({ color: 0xffd24a });
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.18, 12), barrelMat);
+    mesh.position.set(x, 0.59, z);
+    mesh.castShadow = true;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.14, 12), bandMat);
+    band.position.y = 0.18;
+    mesh.add(band);
+    this.dynamicGroup.add(mesh);
+    this.barrels.push({ mesh, x, z, hp: 20, alive: true });
+  }
+
+  private detonateBarrel(b: HazardBarrel): void {
+    if (!b.alive) return;
+    b.alive = false;
+    b.mesh.visible = false;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
+    this.fpsShakeTrauma = Math.min(1, this.fpsShakeTrauma + 0.58);
+    this.deps.cameraRig.addShake(0.62);
+    this.deps.audio.playExplosion();
+    this.deps.particles.emitPlasmaBurst(b.x, 1.1, b.z, 1.0, 0.48, 0.12, 32);
+    this.deps.gameState.addComboScore('BOOM', 300, 'crimson');
+    this.deps.hud.showToast('BARREL DETONATED!', 'gold');
+
+    const radius = 7.8;
+    for (const m of this.minions) {
+      if (!m.alive) continue;
+      const d = Math.hypot(m.x - b.x, m.z - b.z);
+      if (d <= radius) {
+        m.hp -= 120;
+        m.flashTimer = 0.12;
+        if (d > 0.05) {
+          m.x += ((m.x - b.x) / d) * 1.4;
+          m.z += ((m.z - b.z) / d) * 1.4;
+          m.group.position.set(m.x, 0, m.z);
+        }
+        if (m.hp <= 0) {
+          m.alive = false;
+          m.muzzleGlint.visible = false;
+          this.spawnCashBill(m.x, 1.0, m.z);
+          this.deps.cityChaos.spawnPickup(m.x + 0.4, m.z);
+          this.deps.gameState.addComboScore('OVERKILL', 250, 'gold');
+        }
+      }
+    }
+    for (const p of this.pylons) {
+      if (!p.alive) continue;
+      if (Math.hypot(p.x - b.x, p.z - b.z) <= radius + 1.0) {
+        p.hp -= 95;
+        p.flashTimer = 0.14;
+        if (p.hp <= 0) {
+          p.alive = false;
+          p.group.visible = false;
+          p.tether.visible = false;
+          this.ufoHp -= 120;
+          this.deps.particles.emitPlasmaBurst(p.x, 2.4, p.z, 0.2, 0.95, 1.0, 22);
+          this.deps.gameState.addCash(125);
+          this.deps.cityChaos.spawnPickup(p.x, p.z);
+          this.deps.hud.showToast('Pylon shattered! UFO shields dropping!', 'gold');
+          if (this.ufoHp <= 0 || this.pylons.every((py) => !py.alive)) {
+            this.triggerPhase2Boss();
+          }
+        }
+      }
+    }
+    if (this.bossAlive && Math.hypot(this.bossX - b.x, this.bossZ - b.z) <= radius + 1.0) {
+      this.bossHp -= 110;
+      this.bossFlash = 0.14;
+      if (this.bossHp <= 0) this.triggerVictoryClimax();
+    }
   }
 
   private spawnPylon(x: number, z: number): void {
@@ -912,6 +1013,9 @@ export class Act3Ufo implements ActController {
       targetX,
       targetZ,
       distance: Math.hypot(refX - targetX, refZ - targetZ),
+      boostCharge: this.deps.taxi.boostCharge,
+      isBoosting: this.deps.taxi.isBoosting,
+      overdriveRemaining: this.deps.gameState.overdriveRemaining,
     };
   }
 
@@ -984,22 +1088,34 @@ export class Act3Ufo implements ActController {
 
   private tryFire(): void {
     if (this.mode !== 'ON_FOOT' || this.reloadTimer > 0 || this.fireCooldown > 0) return;
-    if (this.ammo <= 0) {
+    const overdrive = this.deps.gameState.overdriveRemaining > 0;
+    if (!overdrive && this.ammo <= 0) {
       this.startReload();
       return;
     }
 
-    this.ammo--;
-    this.fireCooldown = 0.11;
+    if (!overdrive) this.ammo--;
+    this.fireCooldown = overdrive ? 0.055 : 0.11;
     this.muzzleFlashTimer = 0.048;
-    this.recoilKick = Math.min(0.11, this.recoilKick + 0.068);
-    this.recoilPitch += 0.017;
-    this.fpsShakeTrauma = Math.min(0.65, this.fpsShakeTrauma + 0.22);
+    this.recoilKick = Math.min(0.12, this.recoilKick + (overdrive ? 0.046 : 0.068));
+    this.recoilPitch += overdrive ? 0.01 : 0.017;
+    this.fpsShakeTrauma = Math.min(0.7, this.fpsShakeTrauma + (overdrive ? 0.14 : 0.22));
     this.deps.audio.playGunshot();
-    if (this.ammo === 0) this.startReload();
+    if (!overdrive && this.ammo === 0) this.startReload();
 
     this.tmpOrigin.copy(this.deps.camera.position);
     this.deps.camera.getWorldDirection(this.tmpDir);
+
+    // Brass shell casing spark ejecting right of camera
+    const rightX = Math.cos(this.playerYaw);
+    const rightZ = -Math.sin(this.playerYaw);
+    this.deps.particles.emitShellSpark(
+      this.playerX + rightX * 0.34,
+      1.48,
+      this.playerZ + rightZ * 0.34,
+      rightX,
+      rightZ
+    );
 
     let maxDist = 95;
     for (const box of this.deps.city.aabbs) {
@@ -1019,9 +1135,30 @@ export class Act3Ufo implements ActController {
     // 1. Check Boss "DON CORLEONE PRIME"
     let hitHandled = false;
     let bestT = maxDist;
-    let hitKind: 'NONE' | 'BOSS' | 'PYLON' | 'MINION' | 'UFO' = 'NONE';
+    let hitKind: 'NONE' | 'BOSS' | 'PYLON' | 'MINION' | 'UFO' | 'BARREL' = 'NONE';
     let hitPylon: AlienPylon | null = null;
     let hitMinion: Minion | null = null;
+    let hitBarrel: HazardBarrel | null = null;
+
+    // 0. Check explosive red hazard barrels
+    for (const br of this.barrels) {
+      if (!br.alive) continue;
+      const ox = this.tmpOrigin.x - br.x;
+      const oz = this.tmpOrigin.z - br.z;
+      const a = this.tmpDir.x * this.tmpDir.x + this.tmpDir.z * this.tmpDir.z;
+      if (a < 1e-6) continue;
+      const b = 2 * (ox * this.tmpDir.x + oz * this.tmpDir.z);
+      const c = ox * ox + oz * oz - 0.68 * 0.68;
+      const disc = b * b - 4 * a * c;
+      if (disc < 0) continue;
+      const t = (-b - Math.sqrt(disc)) / (2 * a);
+      const hy = this.tmpOrigin.y + this.tmpDir.y * t;
+      if (t >= 0 && t < bestT && hy >= 0 && hy <= 1.35) {
+        bestT = t;
+        hitKind = 'BARREL';
+        hitBarrel = br;
+      }
+    }
 
     if (this.bossAlive) {
       const ox = this.tmpOrigin.x - this.bossX;
@@ -1105,17 +1242,28 @@ export class Act3Ufo implements ActController {
     const tracerStart = this.muzzleTipAnchor.getWorldPosition(new THREE.Vector3());
     this.tmpEnd.copy(this.tmpOrigin).addScaledVector(this.tmpDir, bestT);
 
-    if (hitKind === 'BOSS' && this.bossAlive) {
-      this.bossHp -= 28;
+    if (hitKind === 'BARREL' && hitBarrel) {
+      hitBarrel.hp -= 26;
+      this.deps.audio.playHitMarker();
+      this.deps.hud.triggerHitMarker(hitBarrel.hp <= 0);
+      this.deps.particles.emitCollisionSparks(this.tmpEnd.x, this.tmpEnd.y, this.tmpEnd.z, -this.tmpDir.x, -this.tmpDir.z);
+      hitHandled = true;
+      if (hitBarrel.hp <= 0) this.detonateBarrel(hitBarrel);
+    } else if (hitKind === 'BOSS' && this.bossAlive) {
+      this.bossHp -= overdrive ? 34 : 28;
       this.bossFlash = 0.08;
       this.deps.audio.playHitMarker();
       this.deps.particles.emitPlasmaBurst(this.tmpEnd.x, this.tmpEnd.y, this.tmpEnd.z, 1.0, 0.72, 0.2, 8);
       if (Math.random() < 0.45) this.spawnCashBill(this.bossX, 2.2, this.bossZ);
       this.deps.hud.triggerHitMarker(this.bossHp <= 0);
       hitHandled = true;
-      if (this.bossHp <= 0) this.triggerVictoryClimax();
+      if (this.bossHp <= 0) {
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
+        this.deps.gameState.addComboScore('OVERKILL', 500, 'gold');
+        this.triggerVictoryClimax();
+      }
     } else if (hitKind === 'PYLON' && hitPylon) {
-      hitPylon.hp -= 32;
+      hitPylon.hp -= overdrive ? 38 : 32;
       hitPylon.flashTimer = 0.09;
       this.deps.audio.playHitMarker();
       this.deps.particles.emitPlasmaBurst(this.tmpEnd.x, this.tmpEnd.y, this.tmpEnd.z, 0.22, 0.94, 1.0, 9);
@@ -1126,9 +1274,12 @@ export class Act3Ufo implements ActController {
         hitPylon.group.visible = false;
         hitPylon.tether.visible = false;
         this.ufoHp -= 120;
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
         this.deps.audio.playExplosion();
         this.deps.particles.emitPlasmaBurst(hitPylon.x, 2.4, hitPylon.z, 0.2, 0.95, 1.0, 22);
         this.deps.gameState.addCash(125);
+        this.deps.gameState.addComboScore('SHATTERED', 400, 'cyan');
+        this.deps.cityChaos.spawnPickup(hitPylon.x, hitPylon.z);
         this.deps.hud.showToast('Pylon shattered! UFO shields dropping!', 'gold');
         if (this.ufoHp <= 0 || this.pylons.every((p) => !p.alive)) {
           this.triggerPhase2Boss();
@@ -1137,6 +1288,10 @@ export class Act3Ufo implements ActController {
     } else if (hitKind === 'MINION' && hitMinion) {
       hitMinion.hp -= 30;
       hitMinion.flashTimer = 0.08;
+      // Knockback impulse away from shot direction
+      hitMinion.x += this.tmpDir.x * 0.42;
+      hitMinion.z += this.tmpDir.z * 0.42;
+      hitMinion.group.position.set(hitMinion.x, 0, hitMinion.z);
       this.deps.audio.playHitMarker();
       this.deps.particles.emitPlasmaBurst(this.tmpEnd.x, this.tmpEnd.y, this.tmpEnd.z, 0.2, 1.0, 0.6, 8);
       this.deps.hud.triggerHitMarker(hitMinion.hp <= 0);
@@ -1144,7 +1299,10 @@ export class Act3Ufo implements ActController {
       if (hitMinion.hp <= 0) {
         hitMinion.alive = false;
         hitMinion.muzzleGlint.visible = false;
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+        this.deps.gameState.addComboScore('OVERKILL', 250, 'gold');
         this.spawnCashBill(hitMinion.x, 1.0, hitMinion.z);
+        if (Math.random() < 0.42) this.deps.cityChaos.spawnPickup(hitMinion.x + 0.5, hitMinion.z);
       }
     } else if (hitKind === 'UFO') {
       this.ufoHp -= 22;
@@ -1156,17 +1314,28 @@ export class Act3Ufo implements ActController {
       if (this.ufoHp <= 0) this.triggerPhase2Boss();
     }
 
-    if (!hitHandled && bestT < 94) {
-      this.deps.particles.emitCollisionSparks(
-        this.tmpEnd.x,
-        Math.max(0.15, this.tmpEnd.y - 0.4),
-        this.tmpEnd.z,
-        -this.tmpDir.x,
-        -this.tmpDir.z
+    if (!hitHandled) {
+      this.deps.cityChaos.hitPropByRay(
+        this.tmpOrigin.x,
+        this.tmpOrigin.y,
+        this.tmpOrigin.z,
+        this.tmpDir.x,
+        this.tmpDir.y,
+        this.tmpDir.z,
+        bestT
       );
+      if (bestT < 94) {
+        this.deps.particles.emitCollisionSparks(
+          this.tmpEnd.x,
+          Math.max(0.15, this.tmpEnd.y - 0.4),
+          this.tmpEnd.z,
+          -this.tmpDir.x,
+          -this.tmpDir.z
+        );
+      }
     }
 
-    this.spawnTracer(tracerStart, this.tmpEnd, 0xffe066, 0.085, 0.024);
+    this.spawnTracer(tracerStart, this.tmpEnd, overdrive ? 0x35e6ff : 0xffe066, 0.085, overdrive ? 0.032 : 0.024);
   }
 
   private spawnCashBill(x: number, y: number, z: number): void {
@@ -1270,8 +1439,15 @@ export class Act3Ufo implements ActController {
     this.tracers.push({ mesh, mat, life: 0, maxLife });
   }
 
-  update(dt: number): void {
+  update(rawDt: number): void {
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= rawDt;
+      this.deps.hud.updateAct3(this.getSnapshot());
+      return;
+    }
+    const dt = rawDt;
     this.elapsed += dt;
+    this.deps.gameState.tickCombo(dt);
 
     // Smoothly ramp toxic alien sky + storm lightning
     this.alienMix = Math.min(1, this.alienMix + dt * 0.45);
@@ -1360,9 +1536,31 @@ export class Act3Ufo implements ActController {
   }
 
   private updateDriving(dt: number): void {
-    const { input, taxi, city, particles, audio, cameraRig } = this.deps;
+    const { input, taxi, city, cityChaos, particles, audio, cameraRig, gameState } = this.deps;
     const driveInput = input.getDriveInput();
     const res = taxi.update(dt, driveInput, city.aabbs);
+
+    if (res.boostJustTriggered) {
+      audio.playBoostWhoosh();
+      cameraRig.addShake(0.22);
+    }
+    if (res.driftCompletedPoints > 0) {
+      gameState.addComboScore('DRIFT', res.driftCompletedPoints, 'gold');
+      audio.playComboUp(gameState.combo);
+    }
+    if (res.isBoosting) {
+      particles.emitExhaustFlame(res.rearLeftWorld.x, res.rearLeftWorld.y + 0.16, res.rearLeftWorld.z, taxi.vx, taxi.vz);
+      particles.emitExhaustFlame(res.rearRightWorld.x, res.rearRightWorld.y + 0.16, res.rearRightWorld.z, taxi.vx, taxi.vz);
+    }
+
+    cityChaos.updateDriving(dt, taxi, res.isBoosting, (kind: PowerupKind) => {
+      if (kind === 'REPAIR') this.hp = Math.min(this.maxHp, this.hp + 25);
+      if (kind === 'AMMO') this.ammo = this.maxAmmo;
+      if (kind === 'OVERDRIVE') gameState.overdriveRemaining = 7.0;
+    });
+    const tx = this.stage === 'BOSS' ? this.bossX : UFO_HOME.x;
+    const tz = this.stage === 'BOSS' ? this.bossZ : UFO_HOME.z;
+    cityChaos.updateNavChevron(taxi.root.position, tx, tz, 0x28ff99, this.elapsed, this.mode === 'DRIVING');
 
     for (const col of res.collisions) {
       particles.emitCollisionSparks(col.point.x, 0.2, col.point.z, col.normal.x, col.normal.z);
@@ -1384,13 +1582,29 @@ export class Act3Ufo implements ActController {
       this.updateStreetlightPool();
     }
 
-    audio.updateVehicleAudio(res.speedKmh, Math.max(driveInput.throttle, driveInput.brake), res.driftIntensity, true);
-    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs);
+    audio.updateVehicleAudio(res.speedKmh, Math.max(driveInput.throttle, driveInput.brake), res.driftIntensity, true, res.isBoosting);
+    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting);
   }
 
   private updateOnFoot(dt: number): void {
-    const { input, camera, audio } = this.deps;
+    const { input, camera, audio, cityChaos, gameState, hud } = this.deps;
     audio.updateVehicleAudio(0, 0, 0, false);
+    cityChaos.updateNavChevron(this.deps.taxi.root.position, 0, 0, 0x28ff99, this.elapsed, false);
+    cityChaos.updateOnFoot(dt, this.playerX, this.playerZ, (kind: PowerupKind) => {
+      if (kind === 'REPAIR') {
+        this.hp = Math.min(this.maxHp, this.hp + 30);
+        hud.showToast('REPAIR +30 HP', 'gold');
+      } else if (kind === 'AMMO') {
+        this.ammo = this.maxAmmo;
+        this.reloadTimer = 0;
+        hud.showToast('AMMO FULL', 'info');
+      } else if (kind === 'OVERDRIVE') {
+        gameState.overdriveRemaining = 7.0;
+        this.ammo = this.maxAmmo;
+        this.reloadTimer = 0;
+        hud.showToast('OVERDRIVE! 2X FIRE RATE', 'info');
+      }
+    });
 
     const { dx, dy } = input.consumeMouseDelta();
     const sens = 0.0022;

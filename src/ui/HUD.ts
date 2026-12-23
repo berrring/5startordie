@@ -2,10 +2,13 @@ import type { GameActState, GameStateManager } from '../core/GameState';
 import type { PassengerSnapshot } from '../entities/PassengerSystem';
 import type { Act2Snapshot } from '../acts/Act2Hitman';
 import type { Act3Snapshot } from '../acts/Act3Ufo';
+import type { Act4Snapshot } from '../acts/Act4Glitch';
 
 export interface HudTelemetry {
   speedKmh: number;
   driftIntensity: number;
+  boostCharge: number;
+  isBoosting: boolean;
   taxiHeading: number;
   taxiX: number;
   taxiZ: number;
@@ -20,7 +23,14 @@ export class HUD {
   private readonly hudLayer: HTMLElement;
   private readonly teaserScreen: HTMLElement;
   private readonly flatlinedScreen: HTMLElement;
+  private readonly endingScreen: HTMLElement;
+  private readonly cookieToastEl: HTMLElement;
+  private readonly cookieTextEl: HTMLElement;
+  private readonly endingCashEl: HTMLElement;
+  private readonly endingTimeEl: HTMLElement;
+  private readonly endingRatingEl: HTMLElement;
   private readonly damageFlashEl: HTMLElement;
+  private cookieIdx = 0;
 
   private readonly ratingValueEl: HTMLElement;
   private readonly ratingTagEl: HTMLElement;
@@ -49,7 +59,14 @@ export class HUD {
   private readonly speedPanelEl: HTMLElement;
   private readonly speedNumEl: HTMLElement;
   private readonly speedFillEl: HTMLElement;
+  private readonly nitroFillEl: HTMLElement;
+  private readonly nitroLabelEl: HTMLElement;
   private readonly driftBadgeEl: HTMLElement;
+  private readonly comboBadgeEl: HTMLElement;
+  private readonly comboMultEl: HTMLElement;
+  private readonly comboFillEl: HTMLElement;
+  private readonly popupStackEl: HTMLElement;
+  private readonly overdriveBadgeEl: HTMLElement;
   private readonly controlsHintEl: HTMLElement;
 
   private readonly crosshairEl: HTMLElement;
@@ -84,7 +101,12 @@ export class HUD {
   constructor(
     root: HTMLElement,
     gameState: GameStateManager,
-    callbacks: { onStartShift: () => void; onReplayAct: () => void }
+    callbacks: {
+      onStartShift: () => void;
+      onReplayAct: () => void;
+      onReturnToMenu: () => void;
+      onAcceptCookies: () => void;
+    }
   ) {
     this.root = root;
     this.gameState = gameState;
@@ -107,7 +129,8 @@ export class HUD {
           <button type="button" class="noir-btn" data-action="start">Start Shift</button>
           <div class="title-controls">
             <span><kbd class="kbd">WASD</kbd> / Arrows Drive</span>
-            <span><kbd class="kbd">SPACE</kbd> Handbrake Drift</span>
+            <span><kbd class="kbd">SPACE</kbd> Drift &bull; Charge Nitro</span>
+            <span><kbd class="kbd">SHIFT</kbd> Turbo Boost</span>
             <span><kbd class="kbd">M</kbd> Mute</span>
             <span><kbd class="kbd">N</kbd> Next Act</span>
             <span><kbd class="kbd">R</kbd> Restart</span>
@@ -178,6 +201,21 @@ export class HUD {
         <div class="hud-top-right">
           <div class="hud-panel act-pill" data-el="actPill">ACT I &bull; NOIR TAXI</div>
           <div class="audio-pill" data-el="audio">SOUND ON [M]</div>
+          <div class="cookie-toast hidden" data-el="cookieToast">
+            <div class="cookie-title">PRIVACY SYNERGY NOTICE</div>
+            <div class="cookie-text" data-el="cookieText">We use 4,291 tracking cookies &amp; 1 haunted soul to personalize your cab ride.</div>
+            <button type="button" class="cookie-btn" data-action="acceptCookies">Accept All (+$5)</button>
+          </div>
+          <div class="combo-badge hidden" data-el="comboBadge">
+            <div class="combo-top">
+              <span class="combo-label">COMBO</span>
+              <span class="combo-mult" data-el="comboMult">x1</span>
+            </div>
+            <div class="combo-track">
+              <div class="combo-fill" data-el="comboFill"></div>
+            </div>
+          </div>
+          <div class="popup-stack" data-el="popupStack"></div>
         </div>
 
         <div class="hud-bottom-center">
@@ -201,9 +239,16 @@ export class HUD {
           <div class="speed-bar-track">
             <div class="speed-bar-fill" data-el="speedFill"></div>
           </div>
+          <div class="nitro-row">
+            <span class="nitro-label" data-el="nitroLabel">NITRO [SHIFT]</span>
+          </div>
+          <div class="nitro-bar-track">
+            <div class="nitro-bar-fill" data-el="nitroFill"></div>
+          </div>
         </div>
 
         <div class="hud-panel hud-combat-panel hidden" data-el="combatPanel">
+          <div class="overdrive-badge hidden" data-el="overdriveBadge">OVERDRIVE 2X</div>
           <div class="combat-row">
             <span class="combat-label">HP</span>
             <span class="combat-val" data-el="hpVal">100</span>
@@ -257,12 +302,49 @@ export class HUD {
           <button type="button" class="noir-btn" data-action="replay">Replay Act 2</button>
         </div>
       </section>
+
+      <!-- PARODY CORPORATE-REVIEW ENDING SCREEN -->
+      <section class="overlay-screen ending-screen hidden" data-screen="ending">
+        <div class="teaser-card ending-card">
+          <div class="teaser-eyebrow">Algorithm Cab&trade; &bull; Shift Evaluation</div>
+          <div class="ending-rating-badge" data-el="endingRating">5.00 &#9733; / 0.00 &#9733;</div>
+          <h2 class="teaser-title">RIDE COMPLETED!</h2>
+          <p class="teaser-copy">
+            &ldquo;Driver was very prompt and only exploded one interdimensional mafia boss. Slight rain damage. GENERATED IN 0.04s &bull; NO REFUNDS.&rdquo;
+          </p>
+          <div class="teaser-summary">
+            <div class="summary-item">
+              <span class="summary-label">Total Cash</span>
+              <span class="summary-val" data-el="endingCash">$0</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Shift Time</span>
+              <span class="summary-val" data-el="endingTime">0:00</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Weirdness</span>
+              <span class="summary-val">&infin;</span>
+            </div>
+          </div>
+          <div class="ending-actions">
+            <button type="button" class="noir-btn" data-action="replayEnding">Replay Act 4</button>
+            <button type="button" class="noir-btn secondary-btn" data-action="backMenu">Back to Menu</button>
+          </div>
+          <div class="teaser-hint">Press R to replay Act 4</div>
+        </div>
+      </section>
     `;
 
     this.titleScreen = this.q('[data-screen="title"]');
     this.hudLayer = this.q('[data-screen="hud"]');
     this.teaserScreen = this.q('[data-screen="teaser"]');
     this.flatlinedScreen = this.q('[data-screen="flatlined"]');
+    this.endingScreen = this.q('[data-screen="ending"]');
+    this.cookieToastEl = this.q('[data-el="cookieToast"]');
+    this.cookieTextEl = this.q('[data-el="cookieText"]');
+    this.endingCashEl = this.q('[data-el="endingCash"]');
+    this.endingTimeEl = this.q('[data-el="endingTime"]');
+    this.endingRatingEl = this.q('[data-el="endingRating"]');
     this.damageFlashEl = this.q('[data-el="damageFlash"]');
 
     this.ratingValueEl = this.q('[data-el="rating"]');
@@ -293,7 +375,14 @@ export class HUD {
     this.speedPanelEl = this.q('[data-el="speedPanel"]');
     this.speedNumEl = this.q('[data-el="speedNum"]');
     this.speedFillEl = this.q('[data-el="speedFill"]');
+    this.nitroFillEl = this.q('[data-el="nitroFill"]');
+    this.nitroLabelEl = this.q('[data-el="nitroLabel"]');
     this.driftBadgeEl = this.q('[data-el="drift"]');
+    this.comboBadgeEl = this.q('[data-el="comboBadge"]');
+    this.comboMultEl = this.q('[data-el="comboMult"]');
+    this.comboFillEl = this.q('[data-el="comboFill"]');
+    this.popupStackEl = this.q('[data-el="popupStack"]');
+    this.overdriveBadgeEl = this.q('[data-el="overdriveBadge"]');
     this.controlsHintEl = this.q('[data-el="controlsHint"]');
 
     this.crosshairEl = this.q('[data-el="crosshair"]');
@@ -322,6 +411,12 @@ export class HUD {
     this.q('[data-action="start"]').addEventListener('click', callbacks.onStartShift);
     this.replayBtnEl.addEventListener('click', callbacks.onReplayAct);
     this.q('[data-action="retry"]').addEventListener('click', callbacks.onReplayAct);
+    this.q('[data-action="replayEnding"]').addEventListener('click', callbacks.onReplayAct);
+    this.q('[data-action="backMenu"]').addEventListener('click', callbacks.onReturnToMenu);
+    this.q('[data-action="acceptCookies"]').addEventListener('click', () => {
+      callbacks.onAcceptCookies();
+      this.cycleCookieCopy();
+    });
 
     this.bindEvents();
   }
@@ -359,6 +454,41 @@ export class HUD {
       this.clearTransients();
       this.renderStats();
     });
+
+    this.gameState.events.on('combo:popup', ({ label, points, combo, tone }) => {
+      this.spawnArcadePopup(`${label} +${points}`, combo, tone);
+    });
+  }
+
+  private spawnArcadePopup(text: string, combo: number, tone: 'gold' | 'cyan' | 'crimson'): void {
+    const el = document.createElement('div');
+    el.className = `arcade-popup ${tone}`;
+    el.textContent = combo >= 2 ? `${text} (x${combo})` : text;
+    this.popupStackEl.prepend(el);
+    while (this.popupStackEl.children.length > 4) {
+      this.popupStackEl.lastElementChild?.remove();
+    }
+    window.setTimeout(() => el.remove(), 1250);
+  }
+
+  private updateNitroBar(charge: number, isBoosting: boolean): void {
+    const pct = Math.max(0, Math.min(100, charge * 100));
+    this.nitroFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.nitroFillEl.classList.toggle('boosting', isBoosting);
+    this.nitroFillEl.classList.toggle('ready', !isBoosting && charge >= 0.25);
+    this.nitroLabelEl.textContent = isBoosting ? 'TURBO BOOST!' : charge >= 0.25 ? 'NITRO [SHIFT]' : 'CHARGING [SPACE]';
+    this.nitroLabelEl.classList.toggle('boosting', isBoosting);
+  }
+
+  private updateComboDisplay(): void {
+    const combo = this.gameState.combo;
+    const timer = this.gameState.comboTimer;
+    const active = timer > 0 && combo >= 1;
+    this.comboBadgeEl.classList.toggle('hidden', !active);
+    if (!active) return;
+    this.comboMultEl.textContent = `x${combo}`;
+    const pct = Math.max(0, Math.min(100, (timer / this.gameState.comboMaxTime) * 100));
+    this.comboFillEl.style.width = `${pct.toFixed(1)}%`;
   }
 
   flashRating(kind: 'hurt' | 'boost'): void {
@@ -399,13 +529,21 @@ export class HUD {
 
   syncScreens(state: GameActState, teaserTarget?: GameActState): void {
     this.titleScreen.classList.toggle('hidden', state !== 'MENU');
-    const inGame = state === 'ACT1_TAXI' || state === 'ACT2_HITMAN' || state === 'ACT3_UFO';
+    const inGame =
+      state === 'ACT1_TAXI' ||
+      state === 'ACT2_HITMAN' ||
+      state === 'ACT3_UFO' ||
+      state === 'ACT4_GLITCH';
     this.hudLayer.classList.toggle('hidden', !inGame);
 
-    const showTeaser = state === 'TRANSITION' || state === 'ACT4_GLITCH';
+    const showTeaser = state === 'TRANSITION';
     this.teaserScreen.classList.toggle('hidden', !showTeaser);
+    this.endingScreen.classList.toggle('hidden', state !== 'ENDING');
     this.flatlinedScreen.classList.add('hidden');
     this.bossBarEl.classList.add('hidden');
+    if (state !== 'ACT4_GLITCH') {
+      this.cookieToastEl.classList.add('hidden');
+    }
 
     if (showTeaser) {
       this.populateTeaser(teaserTarget ?? state);
@@ -416,10 +554,19 @@ export class HUD {
         this.gameState.weirdness >= 999 ? 'MAX' : `${this.gameState.weirdness} / 13`;
     }
 
+    if (state === 'ENDING') {
+      const secs = this.gameState.getElapsedSeconds();
+      const mm = Math.floor(secs / 60);
+      const ss = String(secs % 60).padStart(2, '0');
+      this.endingCashEl.textContent = `$${this.gameState.cash}`;
+      this.endingTimeEl.textContent = `${mm}:${ss}`;
+      this.endingRatingEl.textContent = '5.00 \u2605 / 0.00 \u2605';
+    }
+
     if (state === 'ACT1_TAXI') {
       this.actPillEl.textContent = 'ACT I \u2022 NOIR TAXI';
       this.controlsHintEl.innerHTML =
-        'WASD Drive &bull; SPACE Drift &bull; M Mute &bull; N Next Act &bull; R Restart';
+        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; M Mute &bull; N Next Act &bull; R Restart';
       this.crosshairEl.classList.add('hidden');
       this.combatPanelEl.classList.add('hidden');
       this.speedPanelEl.classList.remove('hidden');
@@ -437,12 +584,31 @@ export class HUD {
       this.timerPillEl.classList.add('hidden');
       this.slowdownPillEl.classList.remove('visible');
       this.renderStats();
+    } else if (state === 'ACT4_GLITCH') {
+      this.actPillEl.textContent = 'ACT IV \u2022 AI-SLOP APOCALYPSE';
+      this.timerPillEl.classList.add('hidden');
+      this.slowdownPillEl.classList.remove('visible');
+      this.renderStats();
     }
+  }
+
+  setCookieSpamVisible(visible: boolean): void {
+    this.cookieToastEl.classList.toggle('hidden', !visible);
+  }
+
+  private cycleCookieCopy(): void {
+    const msgs = [
+      'Thank you! Now consenting to 9,812 extra hallucinated cookies.',
+      'By braking near a curb you agreed to our 6-finger arbitration clause.',
+      'NEW TOS: All five-star reviews are legally binding until heat death.',
+    ];
+    this.cookieIdx = (this.cookieIdx + 1) % msgs.length;
+    this.cookieTextEl.textContent = msgs[this.cookieIdx];
   }
 
   setFlatlinedVisible(visible: boolean, actLabel = 'ACT 2'): void {
     this.flatlinedScreen.classList.toggle('hidden', !visible);
-    const nice = actLabel === 'ACT 3' ? 'Act 3' : 'Act 2';
+    const nice = actLabel === 'ACT 4' ? 'Act 4' : actLabel === 'ACT 3' ? 'Act 3' : 'Act 2';
     this.flatlinedHintEl.textContent = `Press R to retry ${nice}`;
     this.flatlinedBtnEl.textContent = `Retry ${nice}`;
     if (visible) {
@@ -501,18 +667,20 @@ export class HUD {
 
   renderStats(): void {
     const rating = this.gameState.rating;
+    const isSurreal =
+      this.gameState.state === 'ACT3_UFO' || this.gameState.state === 'ACT4_GLITCH';
     this.ratingValueEl.textContent =
-      this.gameState.ratingOverride && this.gameState.state === 'ACT3_UFO'
+      this.gameState.ratingOverride && isSurreal
         ? this.gameState.ratingOverride
         : `${rating.toFixed(1)} \u2605`;
-    const filledCount = this.gameState.state === 'ACT3_UFO' ? 5 : Math.round(rating);
+    const filledCount = isSurreal ? 5 : Math.round(rating);
     this.starEls.forEach((star, i) => {
       star.classList.toggle('filled', i < filledCount);
     });
     this.cashEl.textContent = `$${this.gameState.cash}`;
     if (
       this.gameState.ratingTag &&
-      (this.gameState.state === 'ACT2_HITMAN' || this.gameState.state === 'ACT3_UFO')
+      (this.gameState.state === 'ACT2_HITMAN' || isSurreal)
     ) {
       this.ratingTagEl.textContent = this.gameState.ratingTag;
       this.ratingTagEl.classList.remove('hidden');
@@ -521,8 +689,78 @@ export class HUD {
     }
   }
 
+  updateAct4(s: Act4Snapshot): void {
+    this.renderStats();
+    const isCore = s.stage === 'STAGE2_CORE';
+    this.fareProgressEl.textContent = isCore
+      ? s.coreExposed ? 'CORE EXPOSED' : `NODES ${s.nodesRemaining} / 3`
+      : `DRONES ${s.dronesRemaining}`;
+
+    const onFoot = s.mode === 'ON_FOOT';
+    this.crosshairEl.classList.toggle('hidden', !onFoot);
+    this.combatPanelEl.classList.toggle('hidden', !onFoot);
+    this.speedPanelEl.classList.toggle('hidden', onFoot);
+    this.compassCardEl.classList.toggle('hidden', isCore || onFoot);
+
+    this.bossBarEl.classList.toggle('hidden', !isCore);
+    if (isCore) {
+      this.bossNameEl.textContent = s.coreExposed
+        ? 'THE PROMPT CORE [EXPOSED]'
+        : 'THE PROMPT CORE [SHIELDED]';
+      this.bossHpTextEl.textContent = `${s.coreHp} / ${s.coreMaxHp}`;
+      this.bossHpFillEl.style.width = `${Math.max(0, (s.coreHp / s.coreMaxHp) * 100)}%`;
+    }
+
+    this.objectiveBadgeEl.classList.toggle('contract', true);
+    this.objectiveBadgeEl.classList.remove('dropoff');
+    this.objectiveTextEl.textContent = isCore
+      ? s.coreExposed ? 'Shatter the Prompt Core!' : `Destroy ${s.nodesRemaining} Hallucination Nodes`
+      : `Purge glitch drones (${s.dronesRemaining})`;
+
+    if (onFoot) {
+      this.controlsHintEl.innerHTML =
+        'WASD Move &bull; SHIFT Sprint &bull; LMB Shoot &bull; F Reload &bull; E Cab &bull; R Retry';
+      this.hpValEl.textContent = `${s.hp}`;
+      this.hpFillEl.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100)}%`;
+      this.hpFillEl.classList.toggle('low', s.hp <= 30);
+
+      this.ammoNumEl.textContent = String(s.ammo);
+      const showReload = s.isReloading || s.ammo <= 6;
+      if (showReload) {
+        this.reloadBadgeEl.textContent = s.isReloading ? 'RELOADING...' : 'LOW AMMO [F]';
+      }
+      this.reloadBadgeEl.classList.toggle('active', showReload);
+      this.targetsValEl.textContent = isCore
+        ? s.coreExposed ? `CORE HP: ${s.coreHp}` : `NODES: ${s.nodesRemaining}`
+        : `DRONES: ${s.dronesRemaining}`;
+    } else {
+      this.controlsHintEl.innerHTML =
+        'WASD Drive &bull; SPACE Drift &bull; E Exit Cab &bull; M Mute &bull; N Ending &bull; R Retry';
+      this.speedNumEl.textContent = String(Math.round(s.speedKmh));
+      this.speedFillEl.style.width = `${Math.min(100, (s.speedKmh / 122) * 100)}%`;
+      this.driftBadgeEl.classList.toggle('active', s.driftIntensity > 0.24);
+
+      const dx = s.targetX - s.taxiX;
+      const dz = s.targetZ - s.taxiZ;
+      const sinH = Math.sin(s.taxiHeading);
+      const cosH = Math.cos(s.taxiHeading);
+      const localForward = dx * sinH + dz * cosH;
+      const localRight = dx * -cosH + dz * sinH;
+      const angleDeg = Math.atan2(localRight, localForward) * (180 / Math.PI);
+      this.compassArrowEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+      const arrowPath = this.compassArrowEl.querySelector('path');
+      if (arrowPath) arrowPath.setAttribute('fill', '#ff3da6');
+      this.compassLabelEl.textContent = 'Core';
+      this.compassDistEl.textContent = `${Math.round(s.distance)}m`;
+    }
+
+    this.contextPromptEl.textContent = s.promptText;
+    this.contextPromptEl.classList.toggle('visible', s.promptText.length > 0);
+  }
+
   updateAct3(s: Act3Snapshot): void {
     this.renderStats();
+    this.updateComboDisplay();
     const isBoss = s.stage === 'BOSS';
     this.fareProgressEl.textContent = isBoss ? 'BOSS FIGHT' : `PYLONS ${s.pylonsRemaining} / 3`;
 
@@ -531,6 +769,7 @@ export class HUD {
     this.combatPanelEl.classList.toggle('hidden', !onFoot);
     this.speedPanelEl.classList.toggle('hidden', onFoot);
     this.compassCardEl.classList.toggle('hidden', isBoss || onFoot);
+    this.overdriveBadgeEl.classList.toggle('hidden', s.overdriveRemaining <= 0);
 
     this.bossBarEl.classList.toggle('hidden', !isBoss);
     if (isBoss) {
@@ -552,8 +791,8 @@ export class HUD {
       this.hpFillEl.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100)}%`;
       this.hpFillEl.classList.toggle('low', s.hp <= 30);
 
-      this.ammoNumEl.textContent = String(s.ammo);
-      const showReload = s.isReloading || s.ammo <= 6;
+      this.ammoNumEl.textContent = s.overdriveRemaining > 0 ? '\u221e' : String(s.ammo);
+      const showReload = s.overdriveRemaining <= 0 && (s.isReloading || s.ammo <= 6);
       if (showReload) {
         this.reloadBadgeEl.textContent = s.isReloading ? 'RELOADING...' : 'LOW AMMO [F]';
       }
@@ -563,10 +802,11 @@ export class HUD {
         : `PYLONS: ${s.pylonsRemaining}`;
     } else {
       this.controlsHintEl.innerHTML =
-        'WASD Drive &bull; SPACE Drift &bull; E Exit Cab &bull; M Mute &bull; N Next Act &bull; R Retry';
+        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; E Exit Cab &bull; N Next Act &bull; R Retry';
       this.speedNumEl.textContent = String(Math.round(s.speedKmh));
-      this.speedFillEl.style.width = `${Math.min(100, (s.speedKmh / 122) * 100)}%`;
+      this.speedFillEl.style.width = `${Math.min(100, (s.speedKmh / 160) * 100)}%`;
       this.driftBadgeEl.classList.toggle('active', s.driftIntensity > 0.24);
+      this.updateNitroBar(s.boostCharge, s.isBoosting);
 
       const dx = s.targetX - s.taxiX;
       const dz = s.targetZ - s.taxiZ;
@@ -588,6 +828,7 @@ export class HUD {
 
   updateAct2(s: Act2Snapshot): void {
     this.renderStats();
+    this.updateComboDisplay();
     const num = Math.min(s.contractIndex + 1, s.totalContracts);
     this.fareProgressEl.textContent = `HIT ${num} / ${s.totalContracts}`;
 
@@ -596,6 +837,7 @@ export class HUD {
     this.combatPanelEl.classList.toggle('hidden', !onFoot);
     this.speedPanelEl.classList.toggle('hidden', onFoot);
     this.compassCardEl.classList.toggle('hidden', onFoot && !s.contractCleared);
+    this.overdriveBadgeEl.classList.toggle('hidden', s.overdriveRemaining <= 0);
 
     this.objectiveBadgeEl.classList.toggle('contract', true);
     this.objectiveBadgeEl.classList.remove('dropoff');
@@ -612,8 +854,8 @@ export class HUD {
       this.hpFillEl.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100)}%`;
       this.hpFillEl.classList.toggle('low', s.hp <= 30);
 
-      this.ammoNumEl.textContent = String(s.ammo);
-      const showReload = s.isReloading || s.ammo <= 6;
+      this.ammoNumEl.textContent = s.overdriveRemaining > 0 ? '\u221e' : String(s.ammo);
+      const showReload = s.overdriveRemaining <= 0 && (s.isReloading || s.ammo <= 6);
       if (showReload) {
         this.reloadBadgeEl.textContent = s.isReloading ? 'RELOADING...' : 'LOW AMMO [F]';
       }
@@ -623,10 +865,11 @@ export class HUD {
         : `TARGETS: ${s.targetsRemaining}`;
     } else {
       this.controlsHintEl.innerHTML =
-        'WASD Drive &bull; SPACE Drift &bull; E Exit Cab &bull; M Mute &bull; N Next Act &bull; R Retry';
+        'WASD Drive &bull; SPACE Drift &bull; SHIFT Nitro &bull; E Exit Cab &bull; N Next Act &bull; R Retry';
       this.speedNumEl.textContent = String(Math.round(s.speedKmh));
-      this.speedFillEl.style.width = `${Math.min(100, (s.speedKmh / 122) * 100)}%`;
+      this.speedFillEl.style.width = `${Math.min(100, (s.speedKmh / 160) * 100)}%`;
       this.driftBadgeEl.classList.toggle('active', s.driftIntensity > 0.24);
+      this.updateNitroBar(s.boostCharge, s.isBoosting);
 
       const dx = s.targetX - s.taxiX;
       const dz = s.targetZ - s.taxiZ;
@@ -648,11 +891,13 @@ export class HUD {
 
   update(t: HudTelemetry): void {
     this.renderStats();
+    this.updateComboDisplay();
 
     const kmh = Math.round(t.speedKmh);
     this.speedNumEl.textContent = String(kmh);
-    this.speedFillEl.style.width = `${Math.min(100, (t.speedKmh / 122) * 100)}%`;
+    this.speedFillEl.style.width = `${Math.min(100, (t.speedKmh / 160) * 100)}%`;
     this.driftBadgeEl.classList.toggle('active', t.driftIntensity > 0.24);
+    this.updateNitroBar(t.boostCharge, t.isBoosting);
 
     const p = t.passenger;
     const fareNum = Math.min(p.fareIndex + 1, p.totalFares);

@@ -32,10 +32,10 @@ const FARE_SCRIPTS: FareScript[] = [
     passengerName: 'Evelyn Cross',
     subtitle: 'The Dame in Red',
     basePayout: 55,
-    parTimeSec: 50,
+    parTimeSec: 40,
     weirdnessGain: 2,
-    pickupSpotIdx: 1, // (3.8, -24)
-    dropoffSpotIdx: 9, // (-51.8, 24)
+    pickupSpotIdx: 2, // (24, -3.8) tightened closer to center!
+    dropoffSpotIdx: 1, // (3.8, -24)
     lines: [
       '"Step on it. My husband thinks I\'m dead, and the police agree with him."',
       '"Look up through the windshield—did the clouds always hum like that?"',
@@ -46,10 +46,10 @@ const FARE_SCRIPTS: FareScript[] = [
     passengerName: 'Mr. Grey',
     subtitle: 'The Quiet Man',
     basePayout: 75,
-    parTimeSec: 55,
+    parTimeSec: 42,
     weirdnessGain: 3,
-    pickupSpotIdx: 5, // (-44.2, -24)
-    dropoffSpotIdx: 12, // (44.2, 72)
+    pickupSpotIdx: 3, // (-24, 3.8) tightened closer to center!
+    dropoffSpotIdx: 0, // (-3.8, 24)
     lines: [
       '"Your odometer reads zero, driver. Mine stopped at midnight ten years ago."',
       '"Notice the rain? It doesn\'t fall on the alleys behind the Velvet Lounge."',
@@ -403,7 +403,7 @@ export class PassengerSystem {
       if (this.fareIndex >= FARE_SCRIPTS.length) {
         this.phase = 'COMPLETE';
         this.markerGroup.visible = false;
-        this.completeDelayTimer = 2.0;
+        this.completeDelayTimer = 0.75;
         this.gameState.events.emit('hud:toast', {
           text: `Shift complete · +$${totalPay} · Something is coming...`,
           tone: 'gold',

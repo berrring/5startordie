@@ -5,6 +5,7 @@ import type { AudioEngine } from '../core/AudioEngine';
 import type { CameraRig } from '../core/CameraRig';
 import type { CityData, StreetlightAnchor } from '../world/CityGenerator';
 import type { ParticleSystem } from '../world/ParticleSystem';
+import type { CityChaos } from '../world/CityChaos';
 import type { Taxi } from '../entities/Taxi';
 import type { PassengerSystem } from '../entities/PassengerSystem';
 import type { HUD } from '../ui/HUD';
@@ -15,6 +16,7 @@ export interface Act1Dependencies {
   audio: AudioEngine;
   cameraRig: CameraRig;
   city: CityData;
+  cityChaos: CityChaos;
   particles: ParticleSystem;
   taxi: Taxi;
   passengers: PassengerSystem;
@@ -29,6 +31,7 @@ export class Act1Taxi implements ActController {
   private smokeTimer = 0;
   private ratingPenaltyCooldown = 0;
   private lightUpdateTimer = 0;
+  private animTime = 0;
   private readonly nearestLamps: Array<{ anchor: StreetlightAnchor; distSq: number }> = [];
 
   constructor(deps: Act1Dependencies) {
@@ -43,6 +46,7 @@ export class Act1Taxi implements ActController {
 
   reset(): void {
     this.deps.taxi.reset(0, 0, 0);
+    this.deps.cityChaos.reset();
     this.deps.particles.clear();
     this.deps.passengers.reset();
     this.deps.cameraRig.snapBehind(this.deps.taxi.root.position, this.deps.taxi.heading);
@@ -52,10 +56,27 @@ export class Act1Taxi implements ActController {
   }
 
   update(dt: number): void {
-    const { input, taxi, city, particles, audio, passengers, cameraRig, hud, gameState } = this.deps;
+    this.animTime += dt;
+    const { input, taxi, city, cityChaos, particles, audio, passengers, cameraRig, hud, gameState } = this.deps;
+    gameState.tickCombo(dt);
 
     const driveInput = input.getDriveInput();
     const res = taxi.update(dt, driveInput, city.aabbs);
+
+    if (res.boostJustTriggered) {
+      audio.playBoostWhoosh();
+      cameraRig.addShake(0.22);
+    }
+    if (res.driftCompletedPoints > 0) {
+      gameState.addComboScore('DRIFT', res.driftCompletedPoints, 'gold');
+      audio.playComboUp(gameState.combo);
+    }
+    if (res.isBoosting) {
+      particles.emitExhaustFlame(res.rearLeftWorld.x, res.rearLeftWorld.y + 0.16, res.rearLeftWorld.z, taxi.vx, taxi.vz);
+      particles.emitExhaustFlame(res.rearRightWorld.x, res.rearRightWorld.y + 0.16, res.rearRightWorld.z, taxi.vx, taxi.vz);
+    }
+
+    cityChaos.updateDriving(dt, taxi, res.isBoosting);
 
     if (this.ratingPenaltyCooldown > 0) {
       this.ratingPenaltyCooldown -= dt;
@@ -129,20 +150,33 @@ export class Act1Taxi implements ActController {
       res.speedKmh,
       Math.max(driveInput.throttle, driveInput.brake),
       res.driftIntensity,
-      true
+      true,
+      res.isBoosting
     );
 
     // Chase camera with turn lag, FOV boost, road ripple, shake
-    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs);
+    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting);
+
+    const snap = passengers.getSnapshot(taxi.root.position);
+    cityChaos.updateNavChevron(
+      taxi.root.position,
+      snap.targetX,
+      snap.targetZ,
+      snap.phase === 'DROPOFF' ? 0xffc94a : 0x4de3ff,
+      this.animTime,
+      snap.phase !== 'COMPLETE'
+    );
 
     // Update HUD telemetry
     hud.update({
       speedKmh: res.speedKmh,
       driftIntensity: res.driftIntensity,
+      boostCharge: res.boostCharge,
+      isBoosting: res.isBoosting,
       taxiHeading: taxi.heading,
       taxiX: taxi.root.position.x,
       taxiZ: taxi.root.position.z,
-      passenger: passengers.getSnapshot(taxi.root.position),
+      passenger: snap,
     });
   }
 

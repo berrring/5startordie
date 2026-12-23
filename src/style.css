@@ -995,3 +995,251 @@ body,
   box-shadow: 0 0 12px rgba(255, 68, 128, 0.75);
   transition: width 0.1s linear;
 }
+
+/* ================= ACT 4 COOKIE TOAST & ENDING SCREEN ================= */
+.cookie-toast {
+  margin-top: 0.35rem;
+  max-width: 245px;
+  padding: 0.62rem 0.78rem;
+  background: rgba(24, 10, 32, 0.9);
+  border: 1px solid rgba(255, 61, 166, 0.72);
+  box-shadow: 0 0 18px rgba(255, 61, 166, 0.28);
+  pointer-events: auto;
+  text-align: left;
+  font-family: var(--font-mono);
+}
+
+.cookie-toast.hidden {
+  display: none;
+}
+
+.cookie-title {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #ffd24a;
+  margin-bottom: 0.25rem;
+}
+
+.cookie-text {
+  font-size: 0.64rem;
+  line-height: 1.38;
+  color: #e4d8ee;
+  margin-bottom: 0.48rem;
+}
+
+.cookie-btn {
+  width: 100%;
+  padding: 0.32rem 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #0b0d14;
+  background: linear-gradient(90deg, #35e6ff, #ffd24a);
+  border: none;
+  cursor: pointer;
+}
+
+.cookie-btn:hover {
+  filter: brightness(1.1);
+}
+
+.ending-screen {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(38, 8, 42, 0.88) 0%,
+    rgba(5, 6, 14, 0.95) 100%
+  );
+}
+
+.ending-card {
+  border-color: rgba(53, 230, 255, 0.65);
+  box-shadow:
+    0 0 60px rgba(255, 61, 166, 0.25),
+    0 0 36px rgba(53, 230, 255, 0.2);
+}
+
+.ending-rating-badge {
+  padding: 0.35rem 1.1rem;
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #0b0d14;
+  background: linear-gradient(90deg, #ffd24a, #ff3da6, #35e6ff);
+}
+
+.ending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.85rem;
+}
+
+.secondary-btn {
+  background: rgba(18, 24, 38, 0.9);
+  color: #f3efe6;
+  border: 1px solid rgba(53, 230, 255, 0.55);
+  box-shadow: 0 0 16px rgba(53, 230, 255, 0.2);
+}
+
+/* ================= ARCADE CHAOS: NITRO, COMBO & POPUPS ================= */
+.nitro-row {
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.2rem;
+}
+
+.nitro-label {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--noir-muted);
+}
+
+.nitro-label.boosting {
+  color: #35e6ff;
+  text-shadow: 0 0 10px rgba(53, 230, 255, 0.85);
+}
+
+.nitro-bar-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.nitro-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: rgba(120, 145, 175, 0.7);
+  transition: width 0.06s linear;
+}
+
+.nitro-bar-fill.ready {
+  background: linear-gradient(90deg, #00b8ff, #35e6ff);
+  box-shadow: 0 0 10px rgba(53, 230, 255, 0.55);
+}
+
+.nitro-bar-fill.boosting {
+  background: linear-gradient(90deg, #35e6ff, #ffdd57, #ff5e22);
+  box-shadow: 0 0 14px rgba(53, 230, 255, 0.9);
+}
+
+.combo-badge {
+  margin-top: 0.45rem;
+  min-width: 118px;
+  padding: 0.42rem 0.68rem;
+  background: rgba(10, 12, 22, 0.86);
+  border: 1px solid rgba(245, 185, 66, 0.62);
+  box-shadow: 0 0 18px rgba(245, 185, 66, 0.25);
+}
+
+.combo-badge.hidden {
+  display: none;
+}
+
+.combo-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  margin-bottom: 0.22rem;
+}
+
+.combo-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.18em;
+  color: var(--noir-muted);
+}
+
+.combo-mult {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--noir-amber);
+  text-shadow: 0 0 12px rgba(245, 185, 66, 0.7);
+}
+
+.combo-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.combo-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff3da6, #f5b942, #35e6ff);
+  transition: width 0.08s linear;
+}
+
+.popup-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.28rem;
+  margin-top: 0.35rem;
+}
+
+.arcade-popup {
+  padding: 0.22rem 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  background: rgba(8, 10, 18, 0.85);
+  border-right: 3px solid var(--noir-amber);
+  color: var(--noir-amber);
+  animation: popupRise 1.2s ease-out forwards;
+}
+
+.arcade-popup.cyan {
+  border-right-color: #35e6ff;
+  color: #6df0ff;
+}
+
+.arcade-popup.crimson {
+  border-right-color: #ff3b4f;
+  color: #ff808e;
+}
+
+@keyframes popupRise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.95);
+  }
+}
+
+.overdrive-badge {
+  text-align: center;
+  padding: 0.18rem 0.4rem;
+  margin-bottom: 0.18rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #0b0d14;
+  background: linear-gradient(90deg, #35e6ff, #ffd24a);
+  box-shadow: 0 0 12px rgba(53, 230, 255, 0.65);
+}
+
+.overdrive-badge.hidden {
+  display: none;
+}

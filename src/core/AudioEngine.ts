@@ -17,6 +17,7 @@ export class AudioEngine {
   private lastCollisionMs = 0;
   private tensionTimer = 0;
   private ufoHumTimer = 0;
+  private glitchStutterTimer = 0;
 
   unlock(): void {
     if (!this.ctx) {
@@ -61,29 +62,30 @@ export class AudioEngine {
     speedKmh: number,
     throttle: number,
     driftIntensity: number,
-    isPlaying: boolean
+    isPlaying: boolean,
+    isBoosting = false
   ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
     if (this.engineOscMain && this.engineOscSub && this.engineFilter && this.engineGain) {
-      const speedNorm = Math.min(1, Math.max(0, speedKmh / 120));
-      // Subtle 3-gear RPM curve
+      const speedNorm = Math.min(1.25, Math.max(0, speedKmh / 140));
+      // Punchy 3-gear RPM curve + turbo boost pitch lift
       const gearCycle = speedNorm < 0.34 ? speedNorm / 0.34 : speedNorm < 0.68 ? (speedNorm - 0.34) / 0.34 : (speedNorm - 0.68) / 0.32;
       const baseFreq = isPlaying
-        ? 46 + speedNorm * 68 + gearCycle * 28 + Math.abs(throttle) * 14
+        ? 52 + speedNorm * 82 + gearCycle * 30 + Math.abs(throttle) * 18 + (isBoosting ? 38 : 0)
         : 40;
       const cutoff = isPlaying
-        ? 180 + speedNorm * 720 + Math.abs(throttle) * 280
+        ? 220 + speedNorm * 950 + Math.abs(throttle) * 380 + (isBoosting ? 650 : 0)
         : 150;
       const vol = isPlaying
-        ? 0.055 + speedNorm * 0.065 + Math.abs(throttle) * 0.03
+        ? 0.068 + speedNorm * 0.08 + Math.abs(throttle) * 0.035 + (isBoosting ? 0.05 : 0)
         : 0.025;
 
-      this.engineOscMain.frequency.setTargetAtTime(baseFreq, now, 0.06);
-      this.engineOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.06);
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.08);
-      this.engineGain.gain.setTargetAtTime(vol, now, 0.08);
+      this.engineOscMain.frequency.setTargetAtTime(baseFreq, now, 0.05);
+      this.engineOscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
+      this.engineGain.gain.setTargetAtTime(vol, now, 0.06);
     }
 
     if (this.rainGain) {
@@ -92,10 +94,10 @@ export class AudioEngine {
 
     if (this.screechGain && this.screechFilter && this.screechTone) {
       const s = isPlaying ? Math.min(1, Math.max(0, driftIntensity)) : 0;
-      const vol = s > 0.08 ? s * 0.11 : 0;
-      this.screechGain.gain.setTargetAtTime(vol, now, 0.04);
-      this.screechFilter.frequency.setTargetAtTime(1320 + s * 420, now, 0.06);
-      this.screechTone.frequency.setTargetAtTime(860 + s * 170, now, 0.06);
+      const vol = s > 0.08 ? s * 0.15 : 0;
+      this.screechGain.gain.setTargetAtTime(vol, now, 0.035);
+      this.screechFilter.frequency.setTargetAtTime(1380 + s * 480, now, 0.05);
+      this.screechTone.frequency.setTargetAtTime(890 + s * 200, now, 0.05);
     }
   }
 
@@ -503,6 +505,163 @@ export class AudioEngine {
     this.playTone(73.42, now, 1.5, 0.16, 'sawtooth'); // D2
     this.playTone(110.0, now + 0.04, 1.4, 0.11, 'triangle'); // A2
     this.playTone(155.56, now + 0.08, 1.5, 0.1, 'sawtooth'); // Eb3 tritone sting
+  }
+
+  updateGlitchStutter(active: boolean, dt: number): void {
+    if (!active || !this.ctx || !this.masterGain || this.ctx.state !== 'running' || this.muted) {
+      this.glitchStutterTimer = 0;
+      return;
+    }
+    this.glitchStutterTimer -= dt;
+    if (this.glitchStutterTimer <= 0) {
+      this.glitchStutterTimer = 0.28 + Math.random() * 0.24;
+      const now = this.ctx.currentTime;
+      const steps = [55, 110, 61.74, 82.41, 146.83];
+      const freq = steps[Math.floor(Math.random() * steps.length)];
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.setValueAtTime(freq * (Math.random() > 0.5 ? 1.5 : 0.75), now + 0.055);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 420;
+      g.gain.setValueAtTime(0.032, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    }
+  }
+
+  playDistortedChime(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(587.33, now, 0.14, 0.075, 'square');
+    this.playTone(622.25, now + 0.03, 0.18, 0.065, 'sawtooth'); // intentional clash
+    this.playTone(1046.5, now + 0.07, 0.12, 0.045, 'square');
+  }
+
+  playErrorBeep(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(880, now, 0.07, 0.08, 'square');
+    this.playTone(440, now + 0.08, 0.11, 0.09, 'square');
+  }
+
+  playBrokenFanfare(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Triumphant brass fanfare that crashes off-key & stutters
+    this.playTone(261.63, now, 0.18, 0.1, 'sawtooth');
+    this.playTone(329.63, now + 0.16, 0.18, 0.1, 'sawtooth');
+    this.playTone(392.0, now + 0.32, 0.22, 0.11, 'sawtooth');
+    this.playTone(523.25, now + 0.52, 0.32, 0.12, 'square');
+    // Broken pitch-drop stutter tail
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(518, now + 0.82);
+    osc.frequency.linearRampToValueAtTime(212, now + 1.45);
+    osc.frequency.setValueAtTime(311, now + 1.48);
+    osc.frequency.exponentialRampToValueAtTime(72, now + 2.0);
+    g.gain.setValueAtTime(0.11, now + 0.82);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.05);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now + 0.82);
+    osc.stop(now + 2.08);
+  }
+
+  playBoostWhoosh(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.55;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.5));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(280, now);
+    bp.frequency.exponentialRampToValueAtTime(1950, now + 0.22);
+    bp.frequency.exponentialRampToValueAtTime(520, now + dur);
+    bp.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    noise.start(now);
+
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(65, now);
+    sub.frequency.exponentialRampToValueAtTime(185, now + 0.28);
+    sg.gain.setValueAtTime(0.14, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    sub.connect(sg);
+    sg.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.36);
+  }
+
+  playPropSmash(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.14;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(750 + Math.random() * 420, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    noise.start(now);
+    this.playTone(220 + Math.random() * 90, now, 0.08, 0.09, 'triangle');
+  }
+
+  playCarHorn(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Classic vintage dual-tone cab horn
+    this.playTone(349.23, now, 0.24, 0.075, 'sawtooth'); // F4
+    this.playTone(440.0, now, 0.24, 0.065, 'sawtooth'); // A4
+  }
+
+  playComboUp(combo: number): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const base = 440 + Math.min(5, combo) * 95;
+    this.playTone(base, now, 0.1, 0.065, 'triangle');
+    this.playTone(base * 1.25, now + 0.05, 0.14, 0.055, 'sine');
+  }
+
+  playPickupPowerup(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playTone(523.25, now, 0.12, 0.09, 'triangle');
+    this.playTone(659.25, now + 0.06, 0.14, 0.09, 'triangle');
+    this.playTone(1046.5, now + 0.12, 0.24, 0.09, 'sine');
   }
 
   private playTone(

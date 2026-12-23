@@ -5,6 +5,7 @@ import type { AudioEngine } from '../core/AudioEngine';
 import type { CameraRig } from '../core/CameraRig';
 import type { BuildingAABB, CityData, StreetlightAnchor } from '../world/CityGenerator';
 import type { ParticleSystem } from '../world/ParticleSystem';
+import type { CityChaos, PowerupKind } from '../world/CityChaos';
 import type { Taxi } from '../entities/Taxi';
 import type { HUD } from '../ui/HUD';
 
@@ -33,6 +34,9 @@ export interface Act2Snapshot {
   taxiHeading: number;
   taxiX: number;
   taxiZ: number;
+  boostCharge: number;
+  isBoosting: boolean;
+  overdriveRemaining: number;
 }
 
 interface CoverDef {
@@ -195,6 +199,7 @@ export interface Act2Dependencies {
   audio: AudioEngine;
   cameraRig: CameraRig;
   city: CityData;
+  cityChaos: CityChaos;
   particles: ParticleSystem;
   taxi: Taxi;
   hud: HUD;
@@ -302,6 +307,8 @@ export class Act2Hitman implements ActController {
   private allSolidAABBs: BuildingAABB[] = [];
   private tracers: Tracer[] = [];
   private cashPickups: CashPickup[] = [];
+  private barrels: Array<{ mesh: THREE.Mesh; x: number; z: number; exploded: boolean }> = [];
+  private hitstopTimer = 0;
 
   // Player FPS state
   private playerX = 0;
@@ -630,6 +637,9 @@ export class Act2Hitman implements ActController {
       taxiHeading: this.deps.taxi.heading,
       taxiX: taxiPos.x,
       taxiZ: taxiPos.z,
+      boostCharge: this.deps.taxi.boostCharge,
+      isBoosting: this.deps.taxi.isBoosting,
+      overdriveRemaining: this.deps.gameState.overdriveRemaining,
     };
   }
 
@@ -641,6 +651,7 @@ export class Act2Hitman implements ActController {
     this.coverAABBs.length = 0;
     this.tracers.length = 0;
     this.cashPickups.length = 0;
+    this.barrels.length = 0;
     this.rebuildSolidAABBs();
   }
 
@@ -709,6 +720,33 @@ export class Act2Hitman implements ActController {
     // Spawn noir mobster silhouettes
     for (const def of contract.enemies) {
       this.spawnMobster(def);
+    }
+
+    // Spawn 3 exploding red hazard barrels around the arena
+    const barrelGeo = new THREE.CylinderGeometry(0.46, 0.48, 1.15, 12);
+    const barrelMat = new THREE.MeshStandardMaterial({
+      color: 0xcc2228,
+      emissive: new THREE.Color(0x5a0808),
+      emissiveIntensity: 0.45,
+      roughness: 0.42,
+      metalness: 0.35,
+    });
+    const bandGeo = new THREE.CylinderGeometry(0.49, 0.49, 0.16, 12);
+    const bandMat = new THREE.MeshBasicMaterial({ color: 0xffd24a });
+    const bOffsets: Array<[number, number]> = [
+      [contract.arenaX - 3.2, contract.arenaZ - 1.5],
+      [contract.arenaX + 3.2, contract.arenaZ - 0.8],
+      [contract.arenaX + 0.5, contract.arenaZ + 2.8],
+    ];
+    for (const [bx, bz] of bOffsets) {
+      const b = new THREE.Mesh(barrelGeo, barrelMat);
+      b.position.set(bx, 0.58, bz);
+      b.castShadow = true;
+      const band = new THREE.Mesh(bandGeo, bandMat);
+      band.position.y = 0.08;
+      b.add(band);
+      this.arenaGroup.add(b);
+      this.barrels.push({ mesh: b, x: bx, z: bz, exploded: false });
     }
   }
 
@@ -934,15 +972,28 @@ export class Act2Hitman implements ActController {
       return;
     }
 
-    this.ammo--;
-    this.fireCooldown = 0.115;
-    this.muzzleFlashTimer = 0.048;
-    this.recoilKick = Math.min(0.11, this.recoilKick + 0.068);
-    this.recoilPitch += 0.018 + (Math.random() - 0.5) * 0.004;
-    this.fpsShakeTrauma = Math.min(0.65, this.fpsShakeTrauma + 0.24);
+    const overdrive = this.deps.gameState.overdriveRemaining > 0;
+    if (!overdrive) this.ammo--;
+    this.fireCooldown = overdrive ? 0.058 : 0.11;
+    this.muzzleFlashTimer = 0.05;
+    this.recoilKick = Math.min(0.12, this.recoilKick + (overdrive ? 0.048 : 0.072));
+    this.recoilPitch += (overdrive ? 0.011 : 0.018) + (Math.random() - 0.5) * 0.004;
+    this.fpsShakeTrauma = Math.min(0.7, this.fpsShakeTrauma + 0.25);
     this.deps.audio.playGunshot();
 
-    if (this.ammo === 0) {
+    // Brass shell ejection spark right off weapon receiver
+    const rightX = Math.cos(this.playerYaw);
+    const rightZ = -Math.sin(this.playerYaw);
+    const tracerOriginTmp = this.muzzleTipAnchor.getWorldPosition(new THREE.Vector3());
+    this.deps.particles.emitShellSpark(
+      tracerOriginTmp.x - this.tmpDir.x * 0.2,
+      tracerOriginTmp.y - 0.04,
+      tracerOriginTmp.z - this.tmpDir.z * 0.2,
+      rightX,
+      rightZ
+    );
+
+    if (!overdrive && this.ammo === 0) {
       this.startReload();
     }
 
@@ -997,13 +1048,45 @@ export class Act2Hitman implements ActController {
       }
     }
 
+    // Check exploding red hazard barrels
+    let hitBarrel: { mesh: THREE.Mesh; x: number; z: number; exploded: boolean } | null = null;
+    for (const br of this.barrels) {
+      if (br.exploded) continue;
+      const ocX = this.tmpOrigin.x - br.x;
+      const ocY = this.tmpOrigin.y - 0.6;
+      const ocZ = this.tmpOrigin.z - br.z;
+      const b = ocX * this.tmpDir.x + ocY * this.tmpDir.y + ocZ * this.tmpDir.z;
+      const c = ocX * ocX + ocY * ocY + ocZ * ocZ - 0.72 * 0.72;
+      const disc = b * b - c;
+      if (disc >= 0) {
+        const t = -b - Math.sqrt(disc);
+        if (t >= 0 && t < bestEnemyT) {
+          bestEnemyT = t;
+          hitBarrel = br;
+          hitEnemy = null;
+        }
+      }
+    }
+
     const tracerStart = this.muzzleTipAnchor.getWorldPosition(new THREE.Vector3());
-    if (hitEnemy) {
+    if (hitBarrel) {
       this.tmpEnd.copy(this.tmpOrigin).addScaledVector(this.tmpDir, bestEnemyT);
-      const damage = isHeadshot ? 52 : 28;
-      this.damageMobster(hitEnemy, damage, this.tmpEnd, -this.tmpDir.x, -this.tmpDir.z);
+      this.detonateBarrel(hitBarrel);
+    } else if (hitEnemy) {
+      this.tmpEnd.copy(this.tmpOrigin).addScaledVector(this.tmpDir, bestEnemyT);
+      const damage = isHeadshot ? 58 : 30;
+      this.damageMobster(hitEnemy, damage, this.tmpEnd, -this.tmpDir.x, -this.tmpDir.z, isHeadshot);
     } else {
       this.tmpEnd.copy(this.tmpOrigin).addScaledVector(this.tmpDir, maxDist);
+      this.deps.cityChaos.hitPropByRay(
+        this.tmpOrigin.x,
+        this.tmpOrigin.y,
+        this.tmpOrigin.z,
+        this.tmpDir.x,
+        this.tmpDir.y,
+        this.tmpDir.z,
+        maxDist
+      );
       if (maxDist < 89.5) {
         this.deps.particles.emitCollisionSparks(
           this.tmpEnd.x,
@@ -1015,7 +1098,28 @@ export class Act2Hitman implements ActController {
       }
     }
 
-    this.spawnTracer(tracerStart, this.tmpEnd, 0xffe066, 0.085, 0.024);
+    this.spawnTracer(tracerStart, this.tmpEnd, overdrive ? 0x35e6ff : 0xffe066, 0.085, overdrive ? 0.032 : 0.024);
+  }
+
+  private detonateBarrel(br: { mesh: THREE.Mesh; x: number; z: number; exploded: boolean }): void {
+    br.exploded = true;
+    br.mesh.visible = false;
+    this.hitstopTimer = 0.062;
+    this.fpsShakeTrauma = Math.min(1, this.fpsShakeTrauma + 0.72);
+    this.deps.audio.playExplosion();
+    this.deps.particles.emitPlasmaBurst(br.x, 0.9, br.z, 1.0, 0.52, 0.14, 34);
+    this.deps.gameState.addComboScore('BOOM', 300, 'crimson');
+
+    const hitPos = new THREE.Vector3(br.x, 1.0, br.z);
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const dist = Math.hypot(e.x - br.x, e.z - br.z);
+      if (dist < 7.8) {
+        const nx = dist > 0.01 ? (br.x - e.x) / dist : 1;
+        const nz = dist > 0.01 ? (br.z - e.z) / dist : 0;
+        this.damageMobster(e, 120, hitPos, nx, nz, false);
+      }
+    }
   }
 
   private damageMobster(
@@ -1023,10 +1127,16 @@ export class Act2Hitman implements ActController {
     damage: number,
     hitPos: THREE.Vector3,
     nx: number,
-    nz: number
+    nz: number,
+    isHeadshot = false
   ): void {
     enemy.hp -= damage;
     enemy.flashTimer = 0.09;
+    // Punchy knockback push along bullet travel
+    enemy.x -= nx * 0.45;
+    enemy.z -= nz * 0.45;
+    enemy.group.position.set(enemy.x, 0, enemy.z);
+
     this.deps.particles.emitBloodBurst(hitPos.x, hitPos.y, hitPos.z, nx, nz);
     this.deps.audio.playHitMarker();
 
@@ -1043,9 +1153,19 @@ export class Act2Hitman implements ActController {
       enemy.alive = false;
       enemy.muzzleGlint.visible = false;
       if (enemy.hpBarGroup) enemy.hpBarGroup.visible = false;
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+      this.fpsShakeTrauma = Math.min(0.85, this.fpsShakeTrauma + 0.28);
 
-      // Drop bobbing cash pickup
+      const label = enemy.isBoss ? 'OVERKILL' : isHeadshot ? 'HEADSHOT' : 'KILL';
+      const pts = enemy.isBoss ? 500 : isHeadshot ? 300 : 200;
+      this.deps.gameState.addComboScore(label, pts, enemy.isBoss ? 'crimson' : 'gold');
+      this.deps.audio.playComboUp(this.deps.gameState.combo);
+
+      // Drop bobbing cash pickup + chance for Repair/Ammo/Overdrive power-up
       this.spawnCashPickup(enemy.x, enemy.z, enemy.isBoss ? 120 : 35);
+      if (Math.random() < 0.45 || enemy.isBoss) {
+        this.deps.cityChaos.spawnPickup(enemy.x + 0.6, enemy.z + 0.4);
+      }
 
       const remaining = this.enemies.filter((m) => m.alive).length;
       if (remaining === 0) {
@@ -1114,9 +1234,17 @@ export class Act2Hitman implements ActController {
     this.tracers.push({ mesh, life: 0, maxLife, mat });
   }
 
-  update(dt: number): void {
-    this.animTime += dt;
+  update(rawDt: number): void {
+    this.animTime += rawDt;
+    this.deps.gameState.tickCombo(rawDt);
     this.beaconBeamMat.uniforms.uTime.value = this.animTime;
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= rawDt;
+      this.deps.hud.updateAct2(this.getSnapshot());
+      return;
+    }
+    const dt = rawDt;
 
     const pulse = Math.sin(this.animTime * 3.8);
     this.beaconOuterRing.scale.setScalar(0.95 + pulse * 0.06);
@@ -1146,11 +1274,28 @@ export class Act2Hitman implements ActController {
   }
 
   private updateDrivingPhase(dt: number): void {
-    const { input, taxi, particles, audio, cameraRig, hud, gameState } = this.deps;
+    const { input, taxi, cityChaos, particles, audio, cameraRig, hud, gameState } = this.deps;
     audio.updateShootoutTension(false, dt);
 
     const driveInput = input.getDriveInput();
     const res = taxi.update(dt, driveInput, this.allSolidAABBs);
+
+    if (res.boostJustTriggered) {
+      audio.playBoostWhoosh();
+      cameraRig.addShake(0.22);
+    }
+    if (res.driftCompletedPoints > 0) {
+      gameState.addComboScore('DRIFT', res.driftCompletedPoints, 'gold');
+      audio.playComboUp(gameState.combo);
+    }
+    if (res.isBoosting) {
+      particles.emitExhaustFlame(res.rearLeftWorld.x, res.rearLeftWorld.y + 0.16, res.rearLeftWorld.z, taxi.vx, taxi.vz);
+      particles.emitExhaustFlame(res.rearRightWorld.x, res.rearRightWorld.y + 0.16, res.rearRightWorld.z, taxi.vx, taxi.vz);
+    }
+
+    cityChaos.updateDriving(dt, taxi, res.isBoosting);
+    const c = CONTRACTS[this.contractIndex];
+    cityChaos.updateNavChevron(taxi.root.position, c.parkX, c.parkZ, 0xff2e44, this.animTime, true);
 
     if (this.ratingPenaltyCooldown > 0) {
       this.ratingPenaltyCooldown -= dt;
@@ -1204,15 +1349,30 @@ export class Act2Hitman implements ActController {
       res.speedKmh,
       Math.max(driveInput.throttle, driveInput.brake),
       res.driftIntensity,
-      true
+      true,
+      res.isBoosting
     );
-    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs);
+    cameraRig.updateChase(dt, taxi.root.position, taxi.heading, res.speedMs, res.isBoosting);
   }
 
   private updateOnFootPhase(dt: number): void {
-    const { input, camera, audio } = this.deps;
+    const { input, camera, audio, cityChaos, gameState, hud } = this.deps;
     audio.updateVehicleAudio(0, 0, 0, false);
     audio.updateShootoutTension(!this.contractCleared, dt);
+    cityChaos.updateNavChevron(this.deps.taxi.root.position, 0, 0, 0xff2e44, this.animTime, false);
+    cityChaos.updateOnFoot(dt, this.playerX, this.playerZ, (kind: PowerupKind) => {
+      if (kind === 'REPAIR') {
+        this.hp = Math.min(this.maxHp, this.hp + 35);
+        hud.showToast('REPAIR +35 HP', 'gold');
+      } else if (kind === 'AMMO') {
+        this.ammo = this.maxAmmo;
+        this.reloadTimer = 0;
+        hud.showToast('AMMO REFILLED!', 'gold');
+      } else {
+        gameState.overdriveRemaining = 7.0;
+        hud.showToast('OVERDRIVE! 2x FIRE RATE', 'info');
+      }
+    });
 
     // Mouse look
     const { dx, dy } = input.consumeMouseDelta();

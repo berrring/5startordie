@@ -3,6 +3,7 @@ export interface DriveInput {
   brake: number;
   steer: number; // +1 = left (A / ArrowLeft), -1 = right (D / ArrowRight)
   handbrake: boolean;
+  boost: boolean;
 }
 
 export class InputManager {
@@ -61,12 +62,14 @@ export class InputManager {
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const handbrake = this.keys.has('Space');
+    const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
     return {
       throttle: forward,
       brake: backward,
       steer: left - right,
       handbrake,
+      boost,
     };
   }
 

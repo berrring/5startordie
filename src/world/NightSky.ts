@@ -12,6 +12,7 @@ export class NightSky {
         uMoonDir: { value: new THREE.Vector3(0.45, 0.56, -0.35).normalize() },
         uAlienMix: { value: 0 },
         uLightning: { value: 0 },
+        uSlopMix: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -25,6 +26,7 @@ export class NightSky {
         uniform vec3 uMoonDir;
         uniform float uAlienMix;
         uniform float uLightning;
+        uniform float uSlopMix;
         varying vec3 vDir;
 
         float hash(vec2 p) {
@@ -112,6 +114,34 @@ export class NightSky {
             col = mix(horizonCool * 0.75, vec3(0.03, 0.045, 0.09), clamp(-d.y * 4.0, 0.0, 1.0));
           }
 
+          // Act 4 AI-Slop Apocalypse fever-dream magenta/cyan/gold sky & glitch artifacts
+          if (uSlopMix > 0.001) {
+            float cyc = uTime * 0.65;
+            vec3 slopA = vec3(0.76, 0.09, 0.58); // oversaturated magenta
+            vec3 slopB = vec3(0.03, 0.72, 0.85); // electric cyan
+            vec3 slopC = vec3(0.88, 0.62, 0.06); // fever-dream gold
+
+            float w1 = 0.5 + 0.5 * sin(d.y * 5.0 + cyc + sin(atan(d.z, d.x) * 3.0));
+            float w2 = 0.5 + 0.5 * cos(atan(d.z, d.x) * 2.0 - cyc * 1.3 + d.y * 3.5);
+            vec3 slopCol = mix(slopA, slopB, w1);
+            slopCol = mix(slopCol, slopC, smoothstep(0.45, 0.95, w2) * 0.72);
+            // Darken lower zenith slightly so distant buildings/road stay super readable
+            slopCol *= mix(0.32, 0.92, smoothstep(-0.08, 0.42, d.y));
+
+            // Flickering blocky geometry artifacts in the sky dome
+            vec2 blockUv = floor(vec2(atan(d.z, d.x) * 9.0, d.y * 18.0));
+            float blockRand = hash(blockUv + floor(uTime * 8.0));
+            float artifact = step(0.92, blockRand) * smoothstep(0.02, 0.25, d.y);
+            slopCol += mix(slopB, slopC, fract(blockRand * 7.3)) * artifact * 0.65;
+
+            // Faint glowing synth-grid lines overhead
+            float gridLat = step(0.94, fract(d.y * 16.0 - uTime * 0.5));
+            float gridLon = step(0.96, fract(atan(d.z, d.x) * 6.0));
+            slopCol += vec3(0.95, 0.35, 0.9) * max(gridLat, gridLon) * smoothstep(0.05, 0.35, d.y) * 0.28;
+
+            col = mix(col, slopCol, clamp(uSlopMix, 0.0, 1.0));
+          }
+
           gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(4.0)), 1.0);
         }
       `,
@@ -127,6 +157,10 @@ export class NightSky {
   setAlienAtmosphere(alienMix: number, lightning: number): void {
     this.material.uniforms.uAlienMix.value = alienMix;
     this.material.uniforms.uLightning.value = lightning;
+  }
+
+  setSlopMix(slopMix: number): void {
+    this.material.uniforms.uSlopMix.value = slopMix;
   }
 
   update(timeSec: number, cameraPos: THREE.Vector3): void {

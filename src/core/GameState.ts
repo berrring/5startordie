@@ -4,7 +4,8 @@ export type GameActState =
   | 'ACT2_HITMAN'
   | 'ACT3_UFO'
   | 'ACT4_GLITCH'
-  | 'TRANSITION';
+  | 'TRANSITION'
+  | 'ENDING';
 
 export interface GameEventMap {
   'state:change': {
@@ -43,6 +44,12 @@ export interface GameEventMap {
   };
   'act:restart': {
     act: GameActState;
+  };
+  'combo:popup': {
+    label: string;
+    points: number;
+    combo: number;
+    tone: 'gold' | 'cyan' | 'crimson';
   };
 }
 
@@ -110,6 +117,48 @@ export class GameStateManager {
   public contractsCompleted = 0;
   public weirdness = 0;
   public muted = false;
+  public runStartTimeMs = Date.now();
+  public score = 0;
+  public combo = 1;
+  public comboTimer = 0;
+  public readonly comboMaxTime = 4.6;
+  public overdriveRemaining = 0;
+
+  addComboScore(
+    label: string,
+    basePoints: number,
+    tone: 'gold' | 'cyan' | 'crimson' = 'gold'
+  ): number {
+    this.comboTimer = this.comboMaxTime;
+    const awarded = Math.round(basePoints * this.combo);
+    this.score += awarded;
+    this.events.emit('combo:popup', {
+      label,
+      points: awarded,
+      combo: this.combo,
+      tone,
+    });
+    if (this.combo < 5) {
+      this.combo++;
+    }
+    return awarded;
+  }
+
+  tickCombo(dt: number): void {
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer <= 0) {
+        this.combo = 1;
+      }
+    }
+    if (this.overdriveRemaining > 0) {
+      this.overdriveRemaining = Math.max(0, this.overdriveRemaining - dt);
+    }
+  }
+
+  getElapsedSeconds(): number {
+    return Math.max(1, Math.round((Date.now() - this.runStartTimeMs) / 1000));
+  }
 
   get state(): GameActState {
     return this._state;
@@ -144,7 +193,14 @@ export class GameStateManager {
 
   startShift(): void {
     this.resetAct1Stats();
+    this.runStartTimeMs = Date.now();
     this.setState('ACT1_TAXI');
+  }
+
+  returnToMenu(): void {
+    this.ratingOverride = '';
+    this.ratingTag = '';
+    this.setState('MENU');
   }
 
   advanceNextAct(): void {
@@ -154,6 +210,16 @@ export class GameStateManager {
     }
     if (this._activeAct === 'ACT2_HITMAN') {
       this.setState('ACT3_UFO');
+      return;
+    }
+    if (this._activeAct === 'ACT3_UFO') {
+      this.weirdness = 999;
+      this.setState('ACT4_GLITCH');
+      return;
+    }
+    if (this._activeAct === 'ACT4_GLITCH') {
+      this.weirdness = 999;
+      this.setState('ENDING');
       return;
     }
     this.triggerNextActTeaser();
@@ -168,17 +234,30 @@ export class GameStateManager {
       this.setState('ACT3_UFO');
       return;
     }
+    if (this._activeAct === 'ACT3_UFO' && this._state === 'ACT3_UFO') {
+      this.weirdness = 999;
+      this.setState('ACT4_GLITCH');
+      return;
+    }
+    if (this._activeAct === 'ACT4_GLITCH' && this._state === 'ACT4_GLITCH') {
+      this.weirdness = 999;
+      this.setState('ENDING');
+      return;
+    }
     const nextMap: Record<GameActState, GameActState> = {
       MENU: 'ACT2_HITMAN',
       ACT1_TAXI: 'ACT2_HITMAN',
       ACT2_HITMAN: 'ACT3_UFO',
       ACT3_UFO: 'ACT4_GLITCH',
-      ACT4_GLITCH: 'ACT1_TAXI',
+      ACT4_GLITCH: 'ENDING',
       TRANSITION: 'ACT4_GLITCH',
+      ENDING: 'MENU',
     };
     const target = nextMap[this._activeAct];
-    if (this._activeAct === 'ACT3_UFO') {
+    if (target === 'ENDING') {
       this.weirdness = 999;
+      this.setState('ENDING');
+      return;
     }
     this.setState('TRANSITION', target);
   }
@@ -186,6 +265,7 @@ export class GameStateManager {
   restartCurrentAct(): void {
     if (this._activeAct === 'ACT1_TAXI') {
       this.resetAct1Stats();
+      this.runStartTimeMs = Date.now();
       this.events.emit('act:restart', { act: 'ACT1_TAXI' });
       this.setState('ACT1_TAXI');
       return;
@@ -203,6 +283,13 @@ export class GameStateManager {
       this.ratingOverride = '';
       this.events.emit('act:restart', { act: 'ACT3_UFO' });
       this.setState('ACT3_UFO');
+      return;
+    }
+    if (this._activeAct === 'ACT4_GLITCH') {
+      this.ratingTag = '';
+      this.ratingOverride = '';
+      this.events.emit('act:restart', { act: 'ACT4_GLITCH' });
+      this.setState('ACT4_GLITCH');
       return;
     }
     this.events.emit('act:restart', { act: this._activeAct });
@@ -236,5 +323,9 @@ export class GameStateManager {
     this.faresCompleted = 0;
     this.contractsCompleted = 0;
     this.weirdness = 0;
+    this.score = 0;
+    this.combo = 1;
+    this.comboTimer = 0;
+    this.overdriveRemaining = 0;
   }
 }

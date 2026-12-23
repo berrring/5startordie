@@ -11,6 +11,7 @@ import { InputManager } from './core/InputManager';
 import { AudioEngine } from './core/AudioEngine';
 import { CameraRig } from './core/CameraRig';
 import { buildNoirCity } from './world/CityGenerator';
+import { CityChaos } from './world/CityChaos';
 import { NightSky } from './world/NightSky';
 import { createNoirEnvironment } from './world/NoirEnvironment';
 import { SteamSystem } from './world/SteamSystem';
@@ -22,11 +23,14 @@ import { HUD } from './ui/HUD';
 import { Act1Taxi } from './acts/Act1Taxi';
 import { Act2Hitman, type Act2Snapshot } from './acts/Act2Hitman';
 import { Act3Ufo, type Act3Snapshot } from './acts/Act3Ufo';
+import { Act4Glitch, type Act4Snapshot } from './acts/Act4Glitch';
 
 interface DebugHook {
   getState: () => {
     state: GameActState;
     cash: number;
+    score: number;
+    combo: number;
     rating: number;
     ratingTag: string;
     faresCompleted: number;
@@ -35,10 +39,12 @@ interface DebugHook {
     muted: boolean;
     speedKmh: number;
     driftIntensity: number;
+    boostCharge: number;
     taxi: { x: number; z: number; heading: number };
     passenger: ReturnType<PassengerSystem['getSnapshot']>;
     act2: Act2Snapshot;
     act3: Act3Snapshot;
+    act4: Act4Snapshot;
   };
   startShift: () => void;
   nextAct: () => void;
@@ -206,7 +212,7 @@ function bootstrap(): void {
   const taxi = new Taxi();
   scene.add(taxi.root);
 
-  const particles = new ParticleSystem(360);
+  const particles = new ParticleSystem(480);
   scene.add(particles.points);
 
   const rain = new RainSystem(2800, 190);
@@ -234,15 +240,29 @@ function bootstrap(): void {
       audio.unlock();
       gameState.restartCurrentAct();
     },
+    onReturnToMenu: () => {
+      audio.unlock();
+      gameState.returnToMenu();
+    },
+    onAcceptCookies: () => {
+      audio.unlock();
+      audio.playErrorBeep();
+      gameState.addCash(5);
+      hud.showToast('+$5 data synergy bonus', 'gold');
+    },
   });
 
-  // Act 1 controller + clean stubs prepared for Acts 2–4
+  const cityChaos = new CityChaos(gameState, audio, cameraRig, particles, hud);
+  scene.add(cityChaos.group);
+
+  // Act 1 controller + clean hooks for Acts 2–4
   const act1 = new Act1Taxi({
     gameState,
     input,
     audio,
     cameraRig,
     city,
+    cityChaos,
     particles,
     taxi,
     passengers,
@@ -259,6 +279,7 @@ function bootstrap(): void {
     audio,
     cameraRig,
     city,
+    cityChaos,
     particles,
     taxi,
     hud,
@@ -279,6 +300,7 @@ function bootstrap(): void {
     audio,
     cameraRig,
     city,
+    cityChaos,
     particles,
     taxi,
     hud,
@@ -293,19 +315,43 @@ function bootstrap(): void {
     },
   });
 
-  const makeStubAct = (id: GameActState): ActController => ({
-    id,
-    enter() {
-      // Reserved for future act implementation
-    },
-    update() {
-      // Reserved for future act implementation
-    },
-    exit() {
-      // Reserved for future act implementation
-    },
-    reset() {
-      // Reserved for future act implementation
+  let slopMixState = 0;
+  let slopRollRad = 0;
+  let slopFovOffset = 0;
+  const originalNeonEmissives = city.flickeringNeons.map((fn) => fn.material.emissive.clone());
+
+  const act4 = new Act4Glitch({
+    scene,
+    camera,
+    canvas,
+    gameState,
+    input,
+    audio,
+    cameraRig,
+    city,
+    particles,
+    taxi,
+    hud,
+    streetLightPool,
+    onAtmosphereChange: (slopMix, glitch, fovBreath, rollRad) => {
+      slopMixState = slopMix;
+      slopFovOffset = fovBreath;
+      slopRollRad = rollRad;
+      nightSky.setSlopMix(slopMix);
+      if (slopMix > 0.01) {
+        // Cycle fog smoothly across readable dark fever-dream magenta/cyan/gold tones
+        const hue = (performance.now() * 0.00018) % 1;
+        const c = new THREE.Color().setHSL(hue, 0.58, 0.14);
+        (scene.fog as THREE.FogExp2).color.copy(noirFogColor).lerp(c, slopMix * 0.72);
+        (scene.fog as THREE.FogExp2).density = 0.0072 + slopMix * 0.0014;
+      } else {
+        (scene.fog as THREE.FogExp2).color.copy(noirFogColor);
+        (scene.fog as THREE.FogExp2).density = 0.0072;
+        city.flickeringNeons.forEach((fn, idx) => {
+          fn.material.emissive.copy(originalNeonEmissives[idx]);
+        });
+      }
+      noirGradePass.uniforms.uGlitch.value = glitch;
     },
   });
 
@@ -313,7 +359,7 @@ function bootstrap(): void {
     ['ACT1_TAXI', act1],
     ['ACT2_HITMAN', act2],
     ['ACT3_UFO', act3],
-    ['ACT4_GLITCH', makeStubAct('ACT4_GLITCH')],
+    ['ACT4_GLITCH', act4],
   ]);
 
   let currentAct: ActController | null = null;
@@ -326,10 +372,32 @@ function bootstrap(): void {
   });
 
   gameState.events.on('state:change', ({ to }) => {
+    const showChaos = to === 'ACT1_TAXI' || to === 'ACT2_HITMAN' || to === 'ACT3_UFO';
+    cityChaos.group.visible = showChaos;
+    if (!showChaos) {
+      cityChaos.updateNavChevron(taxi.root.position, 0, 0, 0x4de3ff, 0, false);
+    }
     if (to === 'TRANSITION') {
       currentAct?.exit();
       currentAct = null;
       audio.playTeaserSting();
+      return;
+    }
+    if (to === 'ENDING' || to === 'MENU') {
+      currentAct?.exit();
+      currentAct = null;
+      camera.rotation.z = 0;
+      slopMixState = 0;
+      slopRollRad = 0;
+      slopFovOffset = 0;
+      nightSky.setSlopMix(0);
+      nightSky.setAlienAtmosphere(0, 0);
+      (scene.fog as THREE.FogExp2).color.copy(noirFogColor);
+      (scene.fog as THREE.FogExp2).density = 0.0072;
+      noirGradePass.uniforms.uGlitch.value = 0;
+      if (to === 'ENDING') {
+        audio.playBrokenFanfare();
+      }
       return;
     }
 
@@ -372,6 +440,8 @@ function bootstrap(): void {
     getState: () => ({
       state: gameState.state,
       cash: gameState.cash,
+      score: gameState.score,
+      combo: gameState.combo,
       rating: gameState.rating,
       ratingTag: gameState.ratingTag,
       faresCompleted: gameState.faresCompleted,
@@ -380,6 +450,7 @@ function bootstrap(): void {
       muted: gameState.muted,
       speedKmh: taxi.getSpeedKmh(),
       driftIntensity: taxi.driftIntensity,
+      boostCharge: taxi.boostCharge,
       taxi: {
         x: Math.round(taxi.root.position.x * 100) / 100,
         z: Math.round(taxi.root.position.z * 100) / 100,
@@ -388,6 +459,7 @@ function bootstrap(): void {
       passenger: passengers.getSnapshot(taxi.root.position),
       act2: act2.getSnapshot(),
       act3: act3.getSnapshot(),
+      act4: act4.getSnapshot(),
     }),
     startShift: () => {
       audio.unlock();
@@ -431,31 +503,46 @@ function bootstrap(): void {
     lastTime = now;
     elapsed += dt;
 
-    if (gameState.state === 'MENU' || gameState.state === 'TRANSITION') {
+    if (gameState.state === 'MENU' || gameState.state === 'TRANSITION' || gameState.state === 'ENDING') {
       cameraRig.updateMenuOrbit(dt, taxi.root.position);
       audio.updateVehicleAudio(0, 0, 0, false);
     } else if (currentAct) {
       currentAct.update(dt);
     }
 
+    // Subtle FOV breathing + roll distortion during Act 4 reality collapse
+    if (gameState.state === 'ACT4_GLITCH' && slopMixState > 0.05) {
+      camera.rotation.z = slopRollRad * slopMixState;
+      const baseFov = act4.getSnapshot().mode === 'ON_FOOT' ? 68 : 58;
+      camera.fov = baseFov + slopFovOffset * slopMixState;
+      camera.updateProjectionMatrix();
+    }
+
     // Keep shadow frustum centered around active player/camera or taxi
     const isOnFoot =
       (gameState.state === 'ACT2_HITMAN' && act2.getSnapshot().phase === 'ON_FOOT') ||
-      (gameState.state === 'ACT3_UFO' && act3.getSnapshot().mode === 'ON_FOOT');
+      (gameState.state === 'ACT3_UFO' && act3.getSnapshot().mode === 'ON_FOOT') ||
+      (gameState.state === 'ACT4_GLITCH' && act4.getSnapshot().mode === 'ON_FOOT');
     const focus = isOnFoot ? camera.position : taxi.root.position;
     moonLight.position.set(focus.x + 42, 68, focus.z - 28);
     moonLight.target.position.copy(focus);
     moonLight.target.updateMatrixWorld();
 
-    // Update rooftop blinking warning beacons & erratic neon flicker (intensifies in Act 3)
+    // Update rooftop blinking warning beacons & erratic/rainbow neon flicker
     const blinkOn = Math.sin(elapsed * 3.4) > 0.35;
     for (const beacon of city.blinkingLights) {
       beacon.visible = blinkOn;
     }
-    const flickerThreshold = alienMixState > 0.2 ? 0.55 - alienLightningState * 0.2 : 0.84;
-    for (const fn of city.flickeringNeons) {
-      const wave = Math.sin(elapsed * (alienMixState > 0.2 ? 29 : 19) + fn.seed) * Math.sin(elapsed * 5.3 + fn.seed * 0.4);
+    const flickerThreshold =
+      slopMixState > 0.2 ? 0.35 : alienMixState > 0.2 ? 0.55 - alienLightningState * 0.2 : 0.84;
+    for (let i = 0; i < city.flickeringNeons.length; i++) {
+      const fn = city.flickeringNeons[i];
+      const wave = Math.sin(elapsed * (alienMixState > 0.2 || slopMixState > 0.2 ? 29 : 19) + fn.seed) * Math.sin(elapsed * 5.3 + fn.seed * 0.4);
       fn.material.emissiveIntensity = wave > flickerThreshold ? fn.baseIntensity * 0.22 : fn.baseIntensity;
+      if (slopMixState > 0.1) {
+        const hue = (elapsed * 0.7 + i * 0.33) % 1;
+        fn.material.emissive.setHSL(hue, 0.95, 0.55);
+      }
     }
 
     nightSky.update(elapsed, camera.position);

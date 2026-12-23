@@ -199,6 +199,49 @@ export class ParticleSystem {
     }
   }
 
+  emitExhaustFlame(x: number, y: number, z: number, vx: number, vz: number): void {
+    const slot = this.slots[this.cursor];
+    this.cursor = (this.cursor + 1) % this.maxParticles;
+
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = 0.16 + Math.random() * 0.12;
+    slot.x = x + (Math.random() - 0.5) * 0.18;
+    slot.y = y + (Math.random() - 0.5) * 0.12;
+    slot.z = z + (Math.random() - 0.5) * 0.18;
+    slot.vx = -vx * 0.35 + (Math.random() - 0.5) * 1.4;
+    slot.vy = 0.25 + Math.random() * 0.8;
+    slot.vz = -vz * 0.35 + (Math.random() - 0.5) * 1.4;
+    slot.drag = 3.5;
+    slot.gravity = -0.8;
+
+    const cyan = Math.random() > 0.45;
+    slot.baseR = cyan ? 0.25 : 1.0;
+    slot.baseG = cyan ? 0.92 : 0.65;
+    slot.baseB = cyan ? 1.0 : 0.18;
+  }
+
+  emitShellSpark(x: number, y: number, z: number, rx: number, rz: number): void {
+    const slot = this.slots[this.cursor];
+    this.cursor = (this.cursor + 1) % this.maxParticles;
+
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = 0.22 + Math.random() * 0.16;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = rx * (2.6 + Math.random() * 1.8) + (Math.random() - 0.5) * 0.8;
+    slot.vy = 2.0 + Math.random() * 1.6;
+    slot.vz = rz * (2.6 + Math.random() * 1.8) + (Math.random() - 0.5) * 0.8;
+    slot.drag = 0.8;
+    slot.gravity = 13.0;
+
+    slot.baseR = 1.0;
+    slot.baseG = 0.82;
+    slot.baseB = 0.24;
+  }
+
   update(dt: number): void {
     const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
     const colAttr = this.points.geometry.getAttribute('color') as THREE.BufferAttribute;
