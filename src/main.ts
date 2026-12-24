@@ -25,6 +25,7 @@ import { SettingsManager, type GameSettings } from './core/Settings';
 import { HUD } from './ui/HUD';
 import { FreeRoam } from './acts/FreeRoam';
 import { RaceMode, type RaceConfig, type RaceHudSnapshot } from './acts/RaceMode';
+import { TrackDayController } from './trackday/TrackDayController';
 import type { TrackId } from './world/TrackGenerator';
 import { Act1Taxi } from './acts/Act1Taxi';
 import { Act2Hitman, type Act2Snapshot } from './acts/Act2Hitman';
@@ -61,8 +62,12 @@ interface DebugHook {
   startShift: () => void;
   startFreeRoam: () => void;
   startRace: (trackId?: TrackId) => void;
+  startTrackDay: () => void;
   nextAct: () => void;
   restart: () => void;
+  trackDay?: () => ReturnType<TrackDayController['getDebugState']>;
+  trackDayTeleport?: (u: number) => void;
+  trackDayLighting?: (id: 'wet_night' | 'golden_hour' | 'blue_hour' | 'overcast_wet') => void;
 }
 
 declare global {
@@ -93,7 +98,8 @@ function bootstrap(): void {
   const fogColor = new THREE.Color(0x162238);
   scene.background = fogColor;
   scene.fog = new THREE.FogExp2(0x162238, 0.0072);
-  scene.environment = createNoirEnvironment(renderer);
+  const noirEnvTex = createNoirEnvironment(renderer);
+  scene.environment = noirEnvTex;
 
   const nightSky = new NightSky();
   scene.add(nightSky.mesh);
@@ -283,6 +289,10 @@ function bootstrap(): void {
       gameState.startRace();
       if (!radio.getState().playing) radio.play();
     },
+    onStartTrackDay: () => {
+      audio.unlock();
+      gameState.startTrackDay();
+    },
     onSelectVehicle: (id) => selectVehicle(id, true),
     onReplayAct: () => {
       audio.unlock();
@@ -411,6 +421,25 @@ function bootstrap(): void {
   });
   raceModeRef = raceMode;
 
+  const trackDay = new TrackDayController({
+    scene,
+    renderer,
+    camera,
+    bloomPass,
+    rain,
+    particles,
+    gameState,
+    input,
+    radio,
+    streetLightPool,
+    hemiLight,
+    sunLight: moonLight,
+    uiParent: uiRoot,
+    onEnvironmentSwap: (tex) => {
+      scene.environment = tex ?? noirEnvTex;
+    },
+  });
+
   const freeRoam = new FreeRoam({
     gameState,
     input,
@@ -527,6 +556,7 @@ function bootstrap(): void {
   const acts = new Map<GameActState, ActController>([
     ['FREE_ROAM', freeRoam],
     ['RACE', raceMode],
+    ['TRACK_DAY', trackDay],
     ['ACT1_TAXI', act1],
     ['ACT2_HITMAN', act2],
     ['ACT3_UFO', act3],
@@ -544,10 +574,23 @@ function bootstrap(): void {
 
   gameState.events.on('state:change', ({ to }) => {
     const isRace = to === 'RACE';
-    city.group.visible = !isRace;
-    steam.group.visible = !isRace;
-    if (isRace) {
+    const isTrackDay = to === 'TRACK_DAY';
+    city.group.visible = !isRace && !isTrackDay;
+    steam.group.visible = !isRace && !isTrackDay;
+    nightSky.mesh.visible = !isTrackDay;
+    taxi.root.visible = !isTrackDay;
+    if (isRace || isTrackDay) {
       passengers.setVisible(false);
+    }
+    if (!isTrackDay) {
+      renderer.toneMappingExposure = 1.08;
+      bloomPass.strength = 0.34;
+      bloomPass.threshold = 0.9;
+      hemiLight.color.setHex(0x5d7ec2);
+      hemiLight.groundColor.setHex(0x2b221e);
+      hemiLight.intensity = 0.78;
+      moonLight.color.setHex(0x95b8ff);
+      moonLight.intensity = 1.08;
     }
     const showChaos =
       to === 'MENU' ||
@@ -608,7 +651,7 @@ function bootstrap(): void {
   });
 
   input.onKeyPress('KeyV', () => {
-    if (isCurrentlyOnFoot()) return;
+    if (isCurrentlyOnFoot() || gameState.state === 'TRACK_DAY') return;
     audio.unlock();
     const spec = taxi.cycleVehicle();
     audio.setVehicleProfile(spec.id);
@@ -618,7 +661,7 @@ function bootstrap(): void {
   });
 
   input.onKeyPress('KeyC', () => {
-    if (isCurrentlyOnFoot() || gameState.state === 'MENU') return;
+    if (isCurrentlyOnFoot() || gameState.state === 'MENU' || gameState.state === 'TRACK_DAY') return;
     cameraRig.cycleViewMode();
     hud.showToast(`CAMERA: ${cameraRig.getViewModeLabel()}`, 'info');
   });
@@ -636,6 +679,7 @@ function bootstrap(): void {
   });
 
   input.onKeyPress('KeyP', () => {
+    if (gameState.state === 'TRACK_DAY') return;
     audio.unlock();
     const playing = radio.togglePlay();
     hud.showToast(playing ? `PLAYING: ${radio.getState().title}` : 'RADIO PAUSED', 'info');
@@ -646,7 +690,8 @@ function bootstrap(): void {
     if (
       gameState.state !== 'TRANSITION' &&
       gameState.state !== 'FREE_ROAM' &&
-      gameState.state !== 'RACE'
+      gameState.state !== 'RACE' &&
+      gameState.state !== 'TRACK_DAY'
     ) {
       gameState.triggerNextActTeaser();
     }
@@ -706,6 +751,13 @@ function bootstrap(): void {
       if (trackId) raceMode.configure({ trackId });
       gameState.startRace();
     },
+    startTrackDay: () => {
+      audio.unlock();
+      gameState.startTrackDay();
+    },
+    trackDay: () => trackDay.getDebugState(),
+    trackDayTeleport: (u: number) => trackDay.teleportU(u),
+    trackDayLighting: (id: 'wet_night' | 'golden_hour' | 'blue_hour' | 'overcast_wet') => trackDay.applyLighting(id),
     nextAct: () => {
       audio.unlock();
       gameState.triggerNextActTeaser();
@@ -773,7 +825,7 @@ function bootstrap(): void {
       (gameState.state === 'ACT2_HITMAN' && act2.getSnapshot().phase === 'ON_FOOT') ||
       (gameState.state === 'ACT3_UFO' && act3.getSnapshot().mode === 'ON_FOOT') ||
       (gameState.state === 'ACT4_GLITCH' && act4.getSnapshot().mode === 'ON_FOOT');
-    const focus = isOnFoot ? camera.position : taxi.root.position;
+    const focus = gameState.state === 'TRACK_DAY' || isOnFoot ? camera.position : taxi.root.position;
     moonLight.position.set(focus.x + 42, 68, focus.z - 28);
     moonLight.target.position.copy(focus);
     moonLight.target.updateMatrixWorld();

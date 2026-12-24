@@ -1,10 +1,14 @@
 export type RadioMode = 'fm' | 'local' | 'yt';
+export type RadioLoopMode = 'playlist' | 'track';
 
 export interface RadioState {
   mode: RadioMode;
   playing: boolean;
   muted: boolean;
   volume: number;
+  shuffle: boolean;
+  loopMode: RadioLoopMode;
+  bassBoost: boolean;
   title: string;
   subtitle: string;
   isCustomTrack: boolean;
@@ -15,6 +19,7 @@ export interface RadioState {
   trackIndex: number;
   totalTracks: number;
   statusMessage: string;
+  tracks: Array<{ index: number; title: string; subtitle: string }>;
 }
 
 interface SynthStation {
@@ -184,6 +189,9 @@ export class RadioPlayer {
   private muted = false;
   private volume = 0.95;
   private masterVolume = 0.88;
+  private shuffle = false;
+  private loopMode: RadioLoopMode = 'playlist';
+  private bassBoost = false;
   private initialized = false;
   private statusMessage = '';
 
@@ -193,6 +201,7 @@ export class RadioPlayer {
   // Web Audio synth engine for built-in stations
   private ctx: AudioContext | null = null;
   private busGain: GainNode | null = null;
+  private bassEQ: BiquadFilterNode | null = null;
   private stepTimer: number | null = null;
   private step = 0;
 
@@ -211,7 +220,13 @@ export class RadioPlayer {
     this.audioEl.preload = 'auto';
     this.audioEl.volume = this.volume;
     this.audioEl.addEventListener('ended', () => {
-      if (this.playing && this.mode === 'local') this.next();
+      if (!this.playing || this.mode !== 'local') return;
+      if (this.loopMode === 'track') {
+        this.audioEl.currentTime = 0;
+        void this.audioEl.play().catch(() => {});
+      } else {
+        this.next();
+      }
     });
     this.audioEl.addEventListener('error', () => {
       if (this.mode === 'local' && this.localEntries.length > 0) {
@@ -403,9 +418,14 @@ export class RadioPlayer {
       comp.threshold.value = -12;
       comp.knee.value = 14;
       comp.ratio.value = 4.5;
+      this.bassEQ = this.ctx.createBiquadFilter();
+      this.bassEQ.type = 'lowshelf';
+      this.bassEQ.frequency.value = 110;
+      this.bassEQ.gain.value = this.bassBoost ? 7.5 : 0;
       this.busGain = this.ctx.createGain();
       this.busGain.gain.value = this.muted ? 0 : this.getSynthGain();
-      this.busGain.connect(comp);
+      this.busGain.connect(this.bassEQ);
+      this.bassEQ.connect(comp);
       comp.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
@@ -511,7 +531,12 @@ export class RadioPlayer {
               }
               this.emit();
             } else if (ev.data === 0 && this.playing && this.mode === 'yt') {
-              this.next();
+              if (this.loopMode === 'track') {
+                const active = this.ytEntries[this.ytIndex];
+                if (active) this.dispatchYouTubeLoad(active, true);
+              } else {
+                this.next();
+              }
             }
           },
           onError: () => {
@@ -634,12 +659,46 @@ export class RadioPlayer {
     return this.playing;
   }
 
+  setShuffle(on: boolean): void {
+    this.shuffle = on;
+    this.emit();
+  }
+
+  setLoopMode(mode: RadioLoopMode): void {
+    this.loopMode = mode;
+    this.emit();
+  }
+
+  setBassBoost(on: boolean): void {
+    this.bassBoost = on;
+    if (this.bassEQ && this.ctx) {
+      this.bassEQ.gain.setTargetAtTime(on ? 7.5 : 0, this.ctx.currentTime, 0.05);
+    }
+    this.emit();
+  }
+
+  selectTrack(index: number): void {
+    if (this.mode === 'fm') {
+      this.fmIndex = Math.max(0, Math.min(this.fmEntries.length - 1, index));
+    } else if (this.mode === 'local' && this.localEntries.length > 0) {
+      this.localIndex = Math.max(0, Math.min(this.localEntries.length - 1, index));
+    } else if (this.mode === 'yt' && this.ytEntries.length > 0) {
+      this.ytIndex = Math.max(0, Math.min(this.ytEntries.length - 1, index));
+    }
+    if (this.playing) this.startCurrentEntry();
+    this.emit();
+  }
+
   next(): void {
     if (this.mode === 'fm') {
-      this.fmIndex = (this.fmIndex + 1) % this.fmEntries.length;
+      this.fmIndex = this.shuffle
+        ? Math.floor(Math.random() * this.fmEntries.length)
+        : (this.fmIndex + 1) % this.fmEntries.length;
     } else if (this.mode === 'local') {
       if (this.localEntries.length === 0) return;
-      this.localIndex = (this.localIndex + 1) % this.localEntries.length;
+      this.localIndex = this.shuffle && this.localEntries.length > 1
+        ? (this.localIndex + 1 + Math.floor(Math.random() * (this.localEntries.length - 1))) % this.localEntries.length
+        : (this.localIndex + 1) % this.localEntries.length;
     } else {
       if (this.ytEntries.length === 0) return;
       const cur = this.ytEntries[this.ytIndex];
@@ -648,7 +707,9 @@ export class RadioPlayer {
         this.emit();
         return;
       }
-      this.ytIndex = (this.ytIndex + 1) % this.ytEntries.length;
+      this.ytIndex = this.shuffle && this.ytEntries.length > 1
+        ? (this.ytIndex + 1 + Math.floor(Math.random() * (this.ytEntries.length - 1))) % this.ytEntries.length
+        : (this.ytIndex + 1) % this.ytEntries.length;
     }
 
     if (this.playing) this.startCurrentEntry();
@@ -696,6 +757,9 @@ export class RadioPlayer {
         playing: this.playing && Boolean(entry),
         muted: this.muted,
         volume: this.volume,
+        shuffle: this.shuffle,
+        loopMode: this.loopMode,
+        bassBoost: this.bassBoost,
         title: entry ? entry.title : 'LOCAL PLAYLIST EMPTY',
         subtitle: entry
           ? entry.subtitle
@@ -708,6 +772,7 @@ export class RadioPlayer {
         trackIndex: entry ? this.localIndex : 0,
         totalTracks: this.localEntries.length,
         statusMessage: this.statusMessage,
+        tracks: this.localEntries.map((t, index) => ({ index, title: t.title, subtitle: t.subtitle })),
       };
     }
 
@@ -722,6 +787,9 @@ export class RadioPlayer {
         playing: this.playing && Boolean(entry),
         muted: this.muted,
         volume: this.volume,
+        shuffle: this.shuffle,
+        loopMode: this.loopMode,
+        bassBoost: this.bassBoost,
         title: entry ? entry.title : 'YOUTUBE STREAM',
         subtitle: this.statusMessage
           ? this.statusMessage
@@ -736,6 +804,7 @@ export class RadioPlayer {
         trackIndex: entry ? this.ytIndex : 0,
         totalTracks: this.ytEntries.length,
         statusMessage: this.statusMessage,
+        tracks: this.ytEntries.map((t, index) => ({ index, title: t.title, subtitle: t.subtitle })),
       };
     }
 
@@ -745,6 +814,9 @@ export class RadioPlayer {
       playing: this.playing,
       muted: this.muted,
       volume: this.volume,
+      shuffle: this.shuffle,
+      loopMode: this.loopMode,
+      bassBoost: this.bassBoost,
       title: fm.title,
       subtitle: fm.subtitle,
       isCustomTrack: false,
@@ -755,6 +827,7 @@ export class RadioPlayer {
       trackIndex: this.fmIndex,
       totalTracks: this.fmEntries.length,
       statusMessage: this.statusMessage,
+      tracks: this.fmEntries.map((t, index) => ({ index, title: t.title, subtitle: t.subtitle })),
     };
   }
 

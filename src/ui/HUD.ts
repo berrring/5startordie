@@ -205,6 +205,7 @@ export class HUD {
       onStartAct: (act: 'ACT1_TAXI' | 'ACT2_HITMAN' | 'ACT3_UFO' | 'ACT4_GLITCH') => void;
       onStartFreeRoam: () => void;
       onStartRace: (config: RaceConfig) => void;
+      onStartTrackDay: () => void;
       onSelectVehicle: (id: VehicleId) => void;
       onReplayAct: () => void;
       onReturnToMenu: () => void;
@@ -261,6 +262,7 @@ export class HUD {
               <button type="button" class="mode-tab active" data-menu-tab="story">STORY</button>
               <button type="button" class="mode-tab" data-menu-tab="race">RACE</button>
               <button type="button" class="mode-tab" data-menu-tab="freeroam">FREE ROAM</button>
+              <button type="button" class="mode-tab td-tab-btn" data-action="launchTrackDay">TRACK DAY</button>
             </div>
 
             <div class="mode-pane" data-menu-pane="story">
@@ -808,6 +810,7 @@ export class HUD {
       callbacks.onStartRace({ ...this.selectedRaceConfig });
     });
     this.q('[data-action="freeroam"]').addEventListener('click', callbacks.onStartFreeRoam);
+    this.q('[data-action="launchTrackDay"]').addEventListener('click', callbacks.onStartTrackDay);
     this.q('[data-action="frMenu"]').addEventListener('click', callbacks.onReturnToMenu);
     this.q('[data-action="raceMenu"]').addEventListener('click', callbacks.onReturnToMenu);
     this.q('[data-action="rfMenu"]').addEventListener('click', callbacks.onReturnToMenu);

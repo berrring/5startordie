@@ -2,6 +2,7 @@ export type GameActState =
   | 'MENU'
   | 'FREE_ROAM'
   | 'RACE'
+  | 'TRACK_DAY'
   | 'ACT1_TAXI'
   | 'ACT2_HITMAN'
   | 'ACT3_UFO'
@@ -181,6 +182,7 @@ export class GameStateManager {
     if (
       next === 'FREE_ROAM' ||
       next === 'RACE' ||
+      next === 'TRACK_DAY' ||
       next === 'ACT1_TAXI' ||
       next === 'ACT2_HITMAN' ||
       next === 'ACT3_UFO' ||
@@ -211,6 +213,12 @@ export class GameStateManager {
     this.resetAct1Stats();
     this.runStartTimeMs = Date.now();
     this.setState('RACE');
+  }
+
+  startTrackDay(): void {
+    this.resetAct1Stats();
+    this.runStartTimeMs = Date.now();
+    this.setState('TRACK_DAY');
   }
 
   startAct(act: 'ACT1_TAXI' | 'ACT2_HITMAN' | 'ACT3_UFO' | 'ACT4_GLITCH'): void {
@@ -248,7 +256,7 @@ export class GameStateManager {
   }
 
   triggerNextActTeaser(): void {
-    if (this._state === 'FREE_ROAM' || this._state === 'RACE') {
+    if (this._state === 'FREE_ROAM' || this._state === 'RACE' || this._state === 'TRACK_DAY') {
       return;
     }
     if (this._activeAct === 'ACT1_TAXI' && this._state === 'ACT1_TAXI') {
@@ -273,6 +281,7 @@ export class GameStateManager {
       MENU: 'ACT2_HITMAN',
       FREE_ROAM: 'FREE_ROAM',
       RACE: 'RACE',
+      TRACK_DAY: 'TRACK_DAY',
       ACT1_TAXI: 'ACT2_HITMAN',
       ACT2_HITMAN: 'ACT3_UFO',
       ACT3_UFO: 'ACT4_GLITCH',
@@ -290,6 +299,11 @@ export class GameStateManager {
   }
 
   restartCurrentAct(): void {
+    if (this._activeAct === 'TRACK_DAY') {
+      this.events.emit('act:restart', { act: 'TRACK_DAY' });
+      this.setState('TRACK_DAY');
+      return;
+    }
     if (this._activeAct === 'RACE') {
       this.events.emit('act:restart', { act: 'RACE' });
       this.setState('RACE');
