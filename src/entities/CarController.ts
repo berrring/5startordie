@@ -27,8 +27,8 @@ export const CAR_CATALOG: CarCatalogItem[] = [
     url: `${import.meta.env.BASE_URL}models/taxi.glb`,
     targetLength: 4.65,
     yawOffset: 0,
-    maxSpeedMs: 22,
-    accel: 12.5,
+    maxSpeedMs: 28,
+    accel: 14,
     steerRate: 2.2,
     accentHex: '#f5b942',
   },
@@ -39,8 +39,8 @@ export const CAR_CATALOG: CarCatalogItem[] = [
     url: `${import.meta.env.BASE_URL}models/cars/porsche-911-turbo-s.glb`,
     targetLength: 4.54,
     yawOffset: 0,
-    maxSpeedMs: 25,
-    accel: 15,
+    maxSpeedMs: 35,
+    accel: 17.5,
     steerRate: 2.4,
     accentHex: '#cfd6de',
   },
@@ -51,8 +51,8 @@ export const CAR_CATALOG: CarCatalogItem[] = [
     url: `${import.meta.env.BASE_URL}models/cars/ferrari-458.glb`,
     targetLength: 4.55,
     yawOffset: Math.PI,
-    maxSpeedMs: 25.5,
-    accel: 15.2,
+    maxSpeedMs: 36,
+    accel: 18,
     steerRate: 2.42,
     accentHex: '#e04f4f',
   },
@@ -63,8 +63,8 @@ export const CAR_CATALOG: CarCatalogItem[] = [
     url: `${import.meta.env.BASE_URL}models/cars/xiaomi-su7-max.glb`,
     targetLength: 4.82,
     yawOffset: 0,
-    maxSpeedMs: 24,
-    accel: 14.5,
+    maxSpeedMs: 33,
+    accel: 17,
     steerRate: 2.28,
     accentHex: '#4ea8c4',
   },
@@ -75,8 +75,8 @@ export const CAR_CATALOG: CarCatalogItem[] = [
     url: `${import.meta.env.BASE_URL}models/cars/amg-g63.glb`,
     targetLength: 4.66,
     yawOffset: 0,
-    maxSpeedMs: 21.5,
-    accel: 11.8,
+    maxSpeedMs: 29,
+    accel: 14,
     steerRate: 2.05,
     accentHex: '#8ca196',
   },
@@ -432,7 +432,11 @@ export class CarController {
     return this.getSpeedMs() * 3.6;
   }
 
-  smoothBrake(dt: number, aabbs: BuildingAABB[]): void {
+  smoothBrake(
+    dt: number,
+    aabbs: BuildingAABB[],
+    extraConstrain?: (pos: THREE.Vector3, vel: { vx: number; vz: number }) => void
+  ): void {
     const damp = Math.exp(-5.2 * dt);
     this.vx *= damp;
     this.vz *= damp;
@@ -440,14 +444,25 @@ export class CarController {
       this.vx = 0;
       this.vz = 0;
     }
-    this.stepPhysics(dt, { throttle: 0, brake: 0, steer: 0, handbrake: false }, aabbs, true);
+    this.stepPhysics(dt, { throttle: 0, brake: 0, steer: 0, handbrake: false }, aabbs, true, extraConstrain);
   }
 
-  updateDrive(dt: number, input: DriveInput, aabbs: BuildingAABB[]): void {
-    this.stepPhysics(dt, input, aabbs, false);
+  updateDrive(
+    dt: number,
+    input: DriveInput,
+    aabbs: BuildingAABB[],
+    extraConstrain?: (pos: THREE.Vector3, vel: { vx: number; vz: number }) => void
+  ): void {
+    this.stepPhysics(dt, input, aabbs, false, extraConstrain);
   }
 
-  updateAutopilot(dt: number, loop: Array<{ x: number; z: number }>, aabbs: BuildingAABB[]): void {
+  updateAutopilot(
+    dt: number,
+    loop: Array<{ x: number; z: number }>,
+    aabbs: BuildingAABB[],
+    extraConstrain?: (pos: THREE.Vector3, vel: { vx: number; vz: number }) => void,
+    cruiseSpeed = 8.8
+  ): void {
     if (loop.length === 0) return;
 
     // Pick closest point forward along loop for smooth pure-pursuit cruising
@@ -471,14 +486,20 @@ export class CarController {
     const steer = Math.max(-1, Math.min(1, err * 1.4));
 
     const speed = this.getSpeedMs();
-    const targetSpeed = 8.8 - Math.abs(steer) * 2.2;
-    const throttle = speed < targetSpeed ? 0.52 : 0;
+    const targetSpeed = cruiseSpeed - Math.abs(steer) * 2.2;
+    const throttle = speed < targetSpeed ? 0.58 : 0;
     const brake = speed > targetSpeed + 2.0 ? 0.3 : 0;
 
-    this.stepPhysics(dt, { throttle, brake, steer, handbrake: false }, aabbs, false);
+    this.stepPhysics(dt, { throttle, brake, steer, handbrake: false }, aabbs, false, extraConstrain);
   }
 
-  private stepPhysics(dt: number, input: DriveInput, aabbs: BuildingAABB[], coastingOnly: boolean): void {
+  private stepPhysics(
+    dt: number,
+    input: DriveInput,
+    aabbs: BuildingAABB[],
+    coastingOnly: boolean,
+    extraConstrain?: (pos: THREE.Vector3, vel: { vx: number; vz: number }) => void
+  ): void {
     this.idleTime += dt;
     const spec = this.getSpec();
 
@@ -527,6 +548,12 @@ export class CarController {
     this.root.position.z += this.vz * dt;
 
     this.resolveCollisions(aabbs);
+    if (extraConstrain) {
+      const vel = { vx: this.vx, vz: this.vz };
+      extraConstrain(this.root.position, vel);
+      this.vx = vel.vx;
+      this.vz = vel.vz;
+    }
 
     this.forwardSpeed = this.vx * nSin + this.vz * nCos;
     this.lateralSpeed = this.vx * nCos - this.vz * nSin;

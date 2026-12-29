@@ -11,6 +11,7 @@ import { NightSky } from './world/NightSky';
 import { RainSystem } from './world/RainSystem';
 import { SteamSystem } from './world/SteamSystem';
 import { AUTOPILOT_LOOP, buildNeighborhood, LANDMARKS, type LandmarkDef, type LandmarkId } from './world/Neighborhood';
+import { buildScenicHighway } from './world/ScenicHighway';
 import { CarController } from './entities/CarController';
 import { CameraRig } from './core/CameraRig';
 import { InputManager } from './core/InputManager';
@@ -49,6 +50,7 @@ interface NightHubDebug {
   setMode: (mode: AppMode) => void;
   enterBuilding: (id: LandmarkId, teleport?: boolean) => void;
   teleportTo: (id: LandmarkId) => void;
+  teleportToHighway: () => void;
   closeAll: () => void;
 }
 
@@ -93,7 +95,7 @@ function bootstrap(): void {
   const nightSky = new NightSky();
   scene.add(nightSky.mesh);
 
-  const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 260);
+  const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 520);
   scene.add(camera);
 
   const composer = new EffectComposer(renderer);
@@ -159,6 +161,7 @@ function bootstrap(): void {
   moonLight.shadow.camera.bottom = -sh;
   moonLight.shadow.bias = -0.0005;
   scene.add(moonLight);
+  scene.add(moonLight.target);
 
   const rimLight = new THREE.DirectionalLight(0x6d99e8, 0.42);
   rimLight.position.set(-48, 34, 42);
@@ -175,6 +178,9 @@ function bootstrap(): void {
   // ================= WORLD & ENTITIES =================
   const hood = buildNeighborhood();
   scene.add(hood.group);
+
+  const highway = buildScenicHighway();
+  scene.add(highway.group);
 
   const steam = new SteamSystem(hood.manholePositions);
   scene.add(steam.group);
@@ -310,6 +316,16 @@ function bootstrap(): void {
     },
     onEnterBuilding: enterBuilding,
     onExitBuilding: exitBuilding,
+    onJumpHighway: () => {
+      activeBuilding = null;
+      placesOpen = false;
+      menuOpen = false;
+      mode = 'DRIVE';
+      car.placeAt(highway.overlookSpot.x, highway.overlookSpot.z, highway.overlookSpot.heading);
+      cameraRig.snapBehind(car.root.position, car.heading);
+      syncAllUI();
+      shell.showToast('Pacific Hwy 99 · Bay Bridge');
+    },
     onVolumeChange: (kind, val01) => {
       if (kind === 'music') {
         store.updatePrefs({ musicVolume: val01 });
@@ -454,6 +470,15 @@ function bootstrap(): void {
       const lm = LANDMARKS.find((l) => l.id === id);
       if (lm) car.placeAt(lm.parkPos.x, lm.parkPos.z, lm.parkHeading);
     },
+    teleportToHighway: () => {
+      activeBuilding = null;
+      placesOpen = false;
+      menuOpen = false;
+      mode = 'DRIVE';
+      car.placeAt(highway.overlookSpot.x, highway.overlookSpot.z, highway.overlookSpot.heading);
+      cameraRig.snapBehind(car.root.position, car.heading);
+      syncAllUI();
+    },
     closeAll: () => {
       activeBuilding = null;
       placesOpen = false;
@@ -462,8 +487,8 @@ function bootstrap(): void {
     },
   };
 
-  // Dynamic pool of warm streetlight PointLights tracking closest 6 fixtures
-  const sortedLights = [...hood.streetlights];
+  // Dynamic pool of warm streetlight PointLights tracking closest 6 fixtures across neighborhood + highway
+  const sortedLights = [...hood.streetlights, ...highway.streetlights];
   const updateStreetlightPool = () => {
     const cx = car.root.position.x;
     const cz = car.root.position.z;
@@ -534,31 +559,53 @@ function bootstrap(): void {
 
     const driveInput = input.getDriveInput();
     if (activeBuilding) {
-      car.smoothBrake(dt, hood.aabbs);
+      car.smoothBrake(dt, hood.aabbs, highway.constrainCar);
       const lm = LANDMARKS.find((l) => l.id === activeBuilding)!;
       cameraRig.updateBuildingFocus(dt, lm.camPos, lm.camLookAt);
     } else if (mode === 'TITLE') {
-      car.smoothBrake(dt, hood.aabbs);
+      car.smoothBrake(dt, hood.aabbs, highway.constrainCar);
       cameraRig.updateTitleOrbit(dt, car.root.position);
     } else if (mode === 'CHILL') {
-      car.updateAutopilot(dt, AUTOPILOT_LOOP, hood.aabbs);
+      const onHwy = highway.isOnHighway(car.root.position.x, car.root.position.z);
+      car.updateAutopilot(
+        dt,
+        onHwy ? highway.grandLoop : AUTOPILOT_LOOP,
+        hood.aabbs,
+        highway.constrainCar,
+        onHwy ? 15.5 : 8.8
+      );
       cameraRig.updateChillDrift(dt, car.root.position, car.heading);
     } else if (placesOpen || menuOpen) {
-      car.smoothBrake(dt, hood.aabbs);
+      car.smoothBrake(dt, hood.aabbs, highway.constrainCar);
       cameraRig.updateChase(dt, car.root.position, car.heading, car.getSpeedMs(), car.vx, car.vz);
     } else {
-      car.updateDrive(dt, driveInput, hood.aabbs);
+      car.updateDrive(dt, driveInput, hood.aabbs, highway.constrainCar);
       cameraRig.updateChase(dt, car.root.position, car.heading, car.getSpeedMs(), car.vx, car.vz);
     }
 
-    zoneLandmark = findParkingZone();
+    // Keep shadow frustum centered on the car across the entire coastal highway
+    moonLight.position.set(car.root.position.x + 36, 62, car.root.position.z - 24);
+    moonLight.target.position.set(car.root.position.x, 0, car.root.position.z);
+
+    // Ease fog open smoothly on the coastal highway so bay, bridge & mountains read clearly
+    const onHighwayNow = highway.isOnHighway(car.root.position.x, car.root.position.z);
+    const weatherFog = weatherToSettings(store.getPrefs().weather).fogDensity;
+    const targetFog = onHighwayNow ? weatherFog * 0.46 : weatherFog;
+    fog.density += (targetFog - fog.density) * (1 - Math.exp(-2.2 * dt));
+
+    zoneLandmark = onHighwayNow ? null : findParkingZone();
+    const locationLabel = onHighwayNow
+      ? highway.getZoneName(car.root.position.x, car.root.position.z)
+      : findNearestLandmarkName();
+
     hood.update(elapsed, zoneLandmark?.id ?? null);
+    highway.update(elapsed, fog.density);
     updateStreetlightPool();
     steam.update(dt);
     rain.update(elapsed, camera.position);
     nightSky.update(elapsed, camera.position);
     audio.update(car.getSpeedKmh(), driveInput.throttle, mode === 'DRIVE' || mode === 'CHILL');
-    shell.updateHudFast(car.getSpeedKmh(), findNearestLandmarkName(), zoneLandmark);
+    shell.updateHudFast(car.getSpeedKmh(), locationLabel, zoneLandmark);
 
     noirGradePass.uniforms.uTime.value = elapsed;
     composer.render();

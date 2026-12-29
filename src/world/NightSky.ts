@@ -5,7 +5,7 @@ export class NightSky {
   private readonly material: THREE.ShaderMaterial;
 
   constructor() {
-    const geometry = new THREE.SphereGeometry(210, 32, 20);
+    const geometry = new THREE.SphereGeometry(480, 32, 20);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },

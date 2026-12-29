@@ -1225,51 +1225,51 @@ export function buildNeighborhood(): NeighborhoodData {
     { x: -60, z: 14 },
   ];
 
-  // ================= 7. PERIMETER & DISTANT SKYLINE =================
+  // ================= 7. PERIMETER (WITH EAST/WEST HIGHWAY PORTALS) & SOUTH SKYLINE =================
   const rimMat = new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.78 });
+  const portalHalfZ = 7.4;
+  // North & South outer rims (keep clear of bay view on north side with low curb)
   for (const [x, z, w, d] of [
-    [0, -(PLAYABLE_HALF_Z + 9), PLAYABLE_HALF_X * 2 + 36, 18],
+    [0, -(PLAYABLE_HALF_Z + 5), PLAYABLE_HALF_X * 2 + 10, 10],
     [0, PLAYABLE_HALF_Z + 9, PLAYABLE_HALF_X * 2 + 36, 18],
-    [-(PLAYABLE_HALF_X + 9), 0, 18, PLAYABLE_HALF_Z * 2 + 36],
-    [PLAYABLE_HALF_X + 9, 0, 18, PLAYABLE_HALF_Z * 2 + 36],
   ]) {
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.32, d), rimMat);
-    rim.position.set(x, 0.16, z);
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, d), rimMat);
+    rim.position.set(x, 0.15, z);
     group.add(rim);
   }
-
-  const skylineMat = new THREE.MeshStandardMaterial({ color: 0x151e30, roughness: 0.86, metalness: 0.12 });
-  for (let i = 0; i < 36; i++) {
-    const side = i % 4;
-    const w = 14 + rng() * 16;
-    const d = 12 + rng() * 12;
-    const h = 24 + rng() * 44;
-    let sx = 0;
-    let sz = 0;
-    if (side === 0) {
-      sx = -80 + (i * 19) % 160;
-      sz = -(PLAYABLE_HALF_Z + 18 + rng() * 10);
-    } else if (side === 1) {
-      sx = -80 + (i * 19) % 160;
-      sz = PLAYABLE_HALF_Z + 18 + rng() * 10;
-    } else if (side === 2) {
-      sx = -(PLAYABLE_HALF_X + 18 + rng() * 10);
-      sz = -58 + (i * 17) % 116;
-    } else {
-      sx = PLAYABLE_HALF_X + 18 + rng() * 10;
-      sz = -58 + (i * 17) % 116;
+  // Split East & West rims cleanly around Main St highway portals (z in [-7.4, +7.4])
+  const wingLen = PLAYABLE_HALF_Z - portalHalfZ;
+  for (const sx of [-(PLAYABLE_HALF_X + 6), PLAYABLE_HALF_X + 6]) {
+    for (const sz of [-(portalHalfZ + wingLen * 0.5), portalHalfZ + wingLen * 0.5]) {
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(12, 0.3, wingLen), rimMat);
+      rim.position.set(sx, 0.15, sz);
+      group.add(rim);
     }
+  }
+
+  // Keep atmospheric skyline silhouettes strictly to the south side so the northern bay & highway stay wide open
+  const skylineMat = new THREE.MeshStandardMaterial({ color: 0x151e30, roughness: 0.86, metalness: 0.12 });
+  for (let i = 0; i < 18; i++) {
+    const w = 16 + rng() * 18;
+    const d = 14 + rng() * 14;
+    const h = 24 + rng() * 48;
+    const sx = -100 + i * 12 + (rng() - 0.5) * 6;
+    const sz = PLAYABLE_HALF_Z + 24 + rng() * 18;
     const sil = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), skylineMat);
     sil.position.set(sx, h * 0.5, sz);
     group.add(sil);
   }
 
-  // Airtight soft perimeter boundary AABBs
+  // Neighborhood perimeter walls with open East/West portals at z in [-7.4, +7.4] for Pacific Hwy 99
   aabbs.push(
-    { minX: -120, maxX: 120, minZ: -120, maxZ: -PLAYABLE_HALF_Z + 0.5 },
-    { minX: -120, maxX: 120, minZ: PLAYABLE_HALF_Z - 0.5, maxZ: 120 },
-    { minX: -120, maxX: -PLAYABLE_HALF_X + 0.5, minZ: -120, maxZ: 120 },
-    { minX: PLAYABLE_HALF_X - 0.5, maxX: 120, minZ: -120, maxZ: 120 }
+    { minX: -PLAYABLE_HALF_X, maxX: PLAYABLE_HALF_X, minZ: -90, maxZ: -PLAYABLE_HALF_Z + 0.5 },
+    { minX: -PLAYABLE_HALF_X, maxX: PLAYABLE_HALF_X, minZ: PLAYABLE_HALF_Z - 0.5, maxZ: 90 },
+    // West wall split (north & south of Main St portal)
+    { minX: -90, maxX: -PLAYABLE_HALF_X + 0.5, minZ: -PLAYABLE_HALF_Z, maxZ: -portalHalfZ },
+    { minX: -90, maxX: -PLAYABLE_HALF_X + 0.5, minZ: portalHalfZ, maxZ: PLAYABLE_HALF_Z },
+    // East wall split (north & south of Main St portal)
+    { minX: PLAYABLE_HALF_X - 0.5, maxX: 90, minZ: -PLAYABLE_HALF_Z, maxZ: -portalHalfZ },
+    { minX: PLAYABLE_HALF_X - 0.5, maxX: 90, minZ: portalHalfZ, maxZ: PLAYABLE_HALF_Z }
   );
 
   const update = (elapsed: number, activeZoneId: LandmarkId | null) => {

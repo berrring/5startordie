@@ -21,6 +21,7 @@ export interface AppShellCallbacks extends Omit<BuildingPanelsCallbacks, 'onClos
   onToggleMenu: (open: boolean) => void;
   onEnterBuilding: (id: LandmarkId, teleport: boolean) => void;
   onExitBuilding: () => void;
+  onJumpHighway: () => void;
   onVolumeChange: (kind: 'music' | 'rain' | 'sfx', val01: number) => void;
   onExportJson: () => void;
   onImportJson: (file: File) => void;
@@ -128,6 +129,14 @@ export class AppShell {
               </button>
             `
             ).join('')}
+            <button type="button" class="place-row" data-jump-highway="1" style="--accent:#58c4dd">
+              <span class="place-dot"></span>
+              <span class="place-meta">
+                <strong>SCENIC HIGHWAY</strong>
+                <small>Pacific Hwy 99 · Coastal Loop &amp; Bay Bridge</small>
+              </span>
+              <span class="place-go">Drive →</span>
+            </button>
           </div>
         </div>
       </div>
@@ -182,6 +191,10 @@ export class AppShell {
         this.cb.onUnlockAudio();
         this.cb.onEnterBuilding(b.dataset.jump as LandmarkId, true);
       });
+    });
+    this.placesOverlay.querySelector('[data-jump-highway]')?.addEventListener('click', () => {
+      this.cb.onUnlockAudio();
+      this.cb.onJumpHighway();
     });
     this.enterPrompt.addEventListener('click', () => {
       if (this.state.nearbyLandmark) {
