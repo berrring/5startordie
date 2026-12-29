@@ -1,0 +1,46 @@
+[
+  {
+    "id": "mov-1",
+    "title": "Chungking Express",
+    "year": 1994,
+    "status": "Watched",
+    "rating": 10,
+    "genre": "Romance / Drama",
+    "review": "Neon-soaked Hong Kong loneliness turned warm and weightless. Ready for my full notes.",
+    "quote": "If memories could be canned, would they also have an expiry date?",
+    "posterUrl": ""
+  },
+  {
+    "id": "mov-2",
+    "title": "Fallen Angels",
+    "year": 1995,
+    "status": "Watched",
+    "rating": 9,
+    "genre": "Neo-Noir / Crime",
+    "review": "Wide-angle midnight blur, jukeboxes, and rain-slick alleys. Add personal thoughts here.",
+    "quote": "There are some people you just can't get close to.",
+    "posterUrl": ""
+  },
+  {
+    "id": "mov-3",
+    "title": "Taxi Driver",
+    "year": 1976,
+    "status": "Watched",
+    "rating": 9,
+    "genre": "Neo-Noir / Drama",
+    "review": "Steam rising from grates, amber streetlights, and Bernard Herrmann's saxophone. Add personal notes here.",
+    "quote": "Someday a real rain will come...",
+    "posterUrl": ""
+  },
+  {
+    "id": "mov-4",
+    "title": "Blade Runner 2049",
+    "year": 2017,
+    "status": "Watched",
+    "rating": 10,
+    "genre": "Sci-Fi / Neo-Noir",
+    "review": "Massive quiet spaces, rain against glass, and patient pacing. Add personal notes here.",
+    "quote": "All the best memories are hers.",
+    "posterUrl": ""
+  }
+]

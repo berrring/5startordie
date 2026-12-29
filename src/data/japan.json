@@ -1,0 +1,26 @@
+[
+  {
+    "id": "jp-1",
+    "title": "No Longer Human",
+    "subtitle": "Osamu Dazai",
+    "tag": "Book",
+    "note": "Unflinching portrait of alienation and wearing masks to pass as normal. Revisit the three notebooks.",
+    "link": ""
+  },
+  {
+    "id": "jp-2",
+    "title": "Akira",
+    "subtitle": "Katsuhiro Otomo (1988)",
+    "tag": "Anime",
+    "note": "Hand-drawn Neo-Tokyo night lighting, bike light trails, and Geinoh Yamashirogumi's percussion score.",
+    "link": ""
+  },
+  {
+    "id": "jp-3",
+    "title": "Honne & Tatemae",
+    "subtitle": "本音と建前",
+    "tag": "Culture",
+    "note": "The quiet balance between one's true private feelings (honne) and the public face shown to preserve social harmony (tatemae).",
+    "link": ""
+  }
+]

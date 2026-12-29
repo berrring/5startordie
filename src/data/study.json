@@ -1,0 +1,26 @@
+[
+  {
+    "id": "st-1",
+    "title": "C++",
+    "status": "Learning",
+    "notes": "Focus on RAII, move semantics, smart pointers, and clean memory layouts without over-engineering.",
+    "links": [
+      {
+        "label": "cppreference",
+        "url": "https://en.cppreference.com/w/"
+      }
+    ]
+  },
+  {
+    "id": "st-2",
+    "title": "ESP32 & Electronics",
+    "status": "Learning",
+    "notes": "GPIO, PWM, I2C/SPI sensors, voltage dividers, and low-power Wi-Fi/BLE projects on breadboards.",
+    "links": [
+      {
+        "label": "ESP-IDF Docs",
+        "url": "https://docs.espressif.com/projects/esp-idf/en/latest/esp32/"
+      }
+    ]
+  }
+]
